@@ -12,7 +12,7 @@ module hdf5_output
    private
 
    public :: hdf5_configure, hdf5_is_active, hdf5_is_compiled
-   public :: hdf5_write_step, hdf5_close
+   public :: hdf5_write_step, hdf5_write_depletion_initial, hdf5_close
 
    logical :: hdf5_is_active = .false.
    logical :: h5_file_open = .false.
@@ -20,6 +20,7 @@ module hdf5_output
    logical :: h5_has_transient = .false.
    logical :: h5_has_control_rods = .false.
    logical :: h5_has_boron = .false.
+   logical :: h5_has_depletion = .false.
    character(len = 200) :: h5_file_name = ''
    character(len = 200) :: h5_input_name = ''
 
@@ -44,7 +45,7 @@ contains
    !******************************************************************************!
 
    subroutine hdf5_configure(file_name, input_name, has_thermal, has_transient, &
-      has_control_rods, has_boron)
+      has_control_rods, has_boron, has_depletion)
 
       character(len = *), intent(in) :: file_name
       character(len = *), intent(in) :: input_name
@@ -52,6 +53,7 @@ contains
       logical, intent(in) :: has_transient
       logical, intent(in) :: has_control_rods
       logical, intent(in) :: has_boron
+      logical, intent(in) :: has_depletion
 
 #ifdef HDF5_OUTPUT
       h5_file_name = trim(file_name)
@@ -60,6 +62,7 @@ contains
       h5_has_transient = has_transient
       h5_has_control_rods = has_control_rods
       h5_has_boron = has_boron
+      h5_has_depletion = has_depletion
       hdf5_is_active = .true.
 #else
       hdf5_is_active = .false.
@@ -69,7 +72,8 @@ contains
 
    !******************************************************************************!
 
-   subroutine hdf5_write_step(step, time_s, reactivity, boron_concentration, power_w)
+   subroutine hdf5_write_step(step, time_s, reactivity, boron_concentration, power_w, node_burnup, &
+      history_boron, history_moderator_temperature, history_fuel_temperature)
 
 #ifdef HDF5_OUTPUT
       use sdata, only: ng, nnod, mode, ke, bcon, bpos, pos0, ssize, ctbeta, &
@@ -81,6 +85,10 @@ contains
       real(dp), optional, intent(in) :: reactivity
       real(dp), optional, intent(in) :: boron_concentration
       real(dp), optional, intent(in) :: power_w
+      real(dp), dimension(:), optional, intent(in) :: node_burnup
+      real(dp), dimension(:), optional, intent(in) :: history_boron
+      real(dp), dimension(:), optional, intent(in) :: history_moderator_temperature
+      real(dp), dimension(:), optional, intent(in) :: history_fuel_temperature
 
 #ifdef HDF5_OUTPUT
       integer(HID_T) :: steps_id, step_id, global_id, node_id
@@ -136,7 +144,12 @@ contains
       call h5gcreate_f(step_id, 'global', global_id, ierr)
       call h5gcreate_f(step_id, 'node', node_id, ierr)
 
-      call write_real_scalar(global_id, 'time_s', time_s)
+      if (h5_has_depletion) then
+         ! Depletion step k is interval k: time and burnup at its end, solution at its start.
+         call write_real_scalar(global_id, 'time_days', time_s / 86400._dp)
+      else
+         call write_real_scalar(global_id, 'time_s', time_s)
+      end if
       call write_string(global_id, 'normalization', trim(normalization))
       if (h5_has_thermal) then
          call write_string(global_id, 'flux_units', 'n/cm2/s')
@@ -148,7 +161,15 @@ contains
          call write_string(global_id, 'power_density_units', 'relative_per_cm3')
       end if
 
-      if (present(reactivity)) then
+      if (h5_has_depletion) then
+         ! BCSEARCH keeps keff at 1, so reactivity is only meaningful for FORWARD depletion.
+         if (mode == 'FORWARD' .and. ke /= 0._dp) then
+            rho = (ke - 1._dp) / ke
+            call write_real_scalar(global_id, 'keff', ke)
+            call write_real_scalar(global_id, 'reactivity', rho)
+            call write_real_scalar(global_id, 'reactivity_pcm', rho * 1.e5_dp)
+         end if
+      else if (present(reactivity)) then
          rho = reactivity
          call write_real_scalar(global_id, 'reactivity', rho)
          call write_real_scalar(global_id, 'reactivity_pcm', rho * 1.e5_dp)
@@ -193,6 +214,14 @@ contains
       end if
 
       call write_real_2d(node_id, 'flux', flux)
+      if (present(node_burnup)) then
+         call write_real_1d(node_id, 'burnup_MWd_kgHM', node_burnup)
+      end if
+      if (present(history_boron)) call write_real_1d(node_id, 'history_boron_ppm', history_boron)
+      if (present(history_moderator_temperature)) &
+         call write_real_1d(node_id, 'history_moderator_temperature_K', history_moderator_temperature)
+      if (present(history_fuel_temperature)) &
+         call write_real_1d(node_id, 'history_fuel_temperature_K', history_fuel_temperature)
 
       allocate(power_density(nnod))
       if (h5_has_thermal) then
@@ -230,6 +259,43 @@ contains
 #endif
 
    end subroutine hdf5_write_step
+
+   !******************************************************************************!
+
+   subroutine hdf5_write_depletion_initial(node_burnup, history_boron, &
+      history_moderator_temperature, history_fuel_temperature)
+
+      ! Write depletion step 0: the burnup and history state before the first interval.
+      ! No solve has been performed yet, so no flux, power, or T-H data are stored.
+
+      real(dp), dimension(:), intent(in) :: node_burnup, history_boron
+      real(dp), dimension(:), intent(in) :: history_moderator_temperature, history_fuel_temperature
+
+#ifdef HDF5_OUTPUT
+      integer(HID_T) :: steps_id, step_id, global_id, node_id
+      integer :: ierr
+
+      if (.not. hdf5_is_active) return
+      if (.not. h5_file_open) call hdf5_open_file()
+
+      call h5gopen_f(h5_file_id, 'steps', steps_id, ierr)
+      call h5gcreate_f(steps_id, '000000', step_id, ierr)
+      call h5gcreate_f(step_id, 'global', global_id, ierr)
+      call h5gcreate_f(step_id, 'node', node_id, ierr)
+
+      call write_real_scalar(global_id, 'time_days', 0._dp)
+      call write_real_1d(node_id, 'burnup_MWd_kgHM', node_burnup)
+      call write_real_1d(node_id, 'history_boron_ppm', history_boron)
+      call write_real_1d(node_id, 'history_moderator_temperature_K', history_moderator_temperature)
+      call write_real_1d(node_id, 'history_fuel_temperature_K', history_fuel_temperature)
+
+      call h5gclose_f(node_id, ierr)
+      call h5gclose_f(global_id, ierr)
+      call h5gclose_f(step_id, ierr)
+      call h5gclose_f(steps_id, ierr)
+#endif
+
+   end subroutine hdf5_write_depletion_initial
 
    !******************************************************************************!
 
@@ -287,6 +353,7 @@ contains
       call write_string(metadata_id, 'mode', trim(mode))
       call write_int_scalar(metadata_id, 'has_thermal_hydraulics', merge(1, 0, h5_has_thermal))
       call write_int_scalar(metadata_id, 'has_transient', merge(1, 0, h5_has_transient))
+      call write_int_scalar(metadata_id, 'has_depletion', merge(1, 0, h5_has_depletion))
       call write_int_scalar(metadata_id, 'number_of_groups', ng)
       call write_int_scalar(metadata_id, 'number_of_nodes', nnod)
       call write_int_scalar(metadata_id, 'nx', nx)
@@ -298,8 +365,11 @@ contains
 
       if (h5_has_thermal) then
          call write_real_scalar(metadata_id, 'full_power_W', pow)
-         call write_real_scalar(metadata_id, 'percent_power', ppow)
-         call write_real_scalar(metadata_id, 'operating_power_W', pow * ppow * 0.01_dp)
+         ! With depletion the power level changes per interval and is stored in each step's power_W.
+         if (.not. h5_has_depletion) then
+            call write_real_scalar(metadata_id, 'percent_power', ppow)
+            call write_real_scalar(metadata_id, 'operating_power_W', pow * ppow * 0.01_dp)
+         end if
       end if
 
    end subroutine write_metadata
