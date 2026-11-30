@@ -313,7 +313,7 @@ module io
             write(*, *) '   ERROR: %FTEM %MTEM and %CDEN MUST BE ACTIVE'
             stop
          end if
-      else
+      else if (bther == 1) then
          if (bxtab /= 1) then
             write(ounit, *) '   ERROR: WHEN %THER CARD PRESENT %FTEM AND,' // &
             'AT LEAST ONE OF THE FOLLOWING CARDS MUST PRESENT'

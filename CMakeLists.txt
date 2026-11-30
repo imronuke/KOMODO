@@ -4,16 +4,16 @@ option(GPU    "Use OpenACC GPU          "  OFF)
 option(DEBUG  "DEBUGGING MODE           "  OFF)
 option(HDF5_OUTPUT "Write reactor state to HDF5 files" ON)
 
-# Set for debug only
+# Compiler flags per build mode; flags given with -DCMAKE_Fortran_FLAGS=... are appended.
 if(GPU)
-   set(CMAKE_Fortran_FLAGS "-fast -ta=tesla:lineinfo -Minfo=accel,ccff -Mfree -Mpreprocess -Mbackslash")
+   set(CMAKE_Fortran_FLAGS "-fast -ta=tesla:lineinfo -Minfo=accel,ccff -Mfree -Mpreprocess -Mbackslash ${CMAKE_Fortran_FLAGS}")
    set(CMAKE_Fortran_COMPILER nvfortran )
 else()
    if(DEBUG)
-      set(CMAKE_Fortran_FLAGS "-cpp -fbacktrace -g -pedantic -fbounds-check -ffpe-trap=invalid,overflow,underflow")
+      set(CMAKE_Fortran_FLAGS "-cpp -fbacktrace -g -pedantic -fbounds-check -ffpe-trap=invalid,overflow,underflow ${CMAKE_Fortran_FLAGS}")
       set(CMAKE_Fortran_COMPILER gfortran )
    else()
-      set(CMAKE_Fortran_FLAGS "-cpp -O4")
+      set(CMAKE_Fortran_FLAGS "-cpp -O4 ${CMAKE_Fortran_FLAGS}")
       set(CMAKE_Fortran_COMPILER gfortran )
    endif()
 endif()
@@ -29,6 +29,9 @@ if(HDF5_OUTPUT)
    target_include_directories(komodo PRIVATE ${HDF5_Fortran_INCLUDE_DIRS})
    target_link_libraries(komodo PRIVATE ${HDF5_Fortran_LIBRARIES})
 endif()
+
+# `cmake --install build` copies komodo to <prefix>/bin (default prefix: /usr/local).
+install(TARGETS komodo RUNTIME DESTINATION bin)
 
 # Check git and get commit id and branch name
 if(EXISTS ${PROJECT_SOURCE_DIR}/.git)

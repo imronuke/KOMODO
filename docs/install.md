@@ -5,105 +5,83 @@ filename: install
 ---
 
 # Building from source codes
-To build KOMODO from the source codes you just need a Fortran compiler, that's it. We design KOMODO to be very portable, so we expect it can be installed using any Fortran compiler on any machine.
+KOMODO is built with [CMake](https://cmake.org). You need:
+
+- a Fortran compiler (gfortran),
+- CMake 3.15 or newer,
+- the HDF5 library with Fortran bindings, for the optional [`%HDF5`](https://imronuke.github.io/KOMODO/hdf5) output. HDF5 support is on by default; you can turn it off when building (see [Build options](#build-options)).
 
 ## Building in Ubuntu or other GNU-Linux based OS
-In Ubuntu, other GNU-Linux based OS or CYGWIN you can use either gfotran or Intel fortran to build the source codes. You can install gfortran in Ubuntu OS by using this command in your computer's terminal
+Install the compiler, CMake, and HDF5. In Ubuntu:
 
 ```
-sudo apt install gfortran
+sudo apt install gfortran cmake libhdf5-dev
 ```
 
-Then you can download the [KOMODO zip files](https://github.com/imronuke/KOMODO/archive/master.zip) then extract that zip file, or you can clone them (note: you need to download git first if you don't have it)
+Then download the [KOMODO zip files](https://github.com/imronuke/KOMODO/archive/master.zip) and extract them, or clone the repository (you need git for this):
 
 ```
 git clone https://github.com/imronuke/KOMODO.git
 ```
 
-In a machine where the gfortran is already installed, go to the KOMODO folder which you had been extracted or cloned
+Go to the KOMODO folder and build:
 
 ```
-cd KOMODO-master
+cd KOMODO
+cmake -S . -B build
+cmake --build build
 ```
 
-and build the source codes by using command:
+This creates the executable `build/komodo`. To copy it to `/usr/local/bin` so you can run `komodo` from any folder:
 
 ```
-sudo ./install.sh
+sudo cmake --install build
 ```
 
-If this way didn't work, try to install bash into your computer. Alternatively, you can build KOMODO manually
+To install somewhere else, for example `~/.local/bin` without admin privileges, use `cmake --install build --prefix ~/.local`.
 
-```
-gfortran -O4 -c src/mod_data.f90
-gfortran -O4 -c src/mod_io.f90
-gfortran -O4 -c src/mod_xsec.f90
-gfortran -O4 -c src/mod_nodal.f90
-gfortran -O4 -c src/mod_cmfd.f90
-gfortran -O4 -c src/mod_th.f90
-gfortran -O4 -c src/mod_trans.f90
-gfortran -O4 -c src/mod_control.f90
-gfortran -O4 -c src/komodo.f90
-gfortran *.o -o komodo
-sudo cp KOMODO /usr/bin
-```
-
-(NOTE: you need to have admin privilege to run these commands)
-
-These command will create an executable file named `komodo` and copied the executable file to `/usr/bin`. Now, you can run a test using several examples of inputs file in folder [smpl](https://github.com/imronuke/KOMODO/tree/master/smpl) to see if you had built KOMODO properly. You can run KOMODO using command
+Now you can test KOMODO with the example inputs in the [smpl](https://github.com/imronuke/KOMODO/tree/master/smpl) folder. Run KOMODO with
 
 ```
 komodo [INPUT_FILE_PATH_NAME]
 ```
 
-for example, you can run [`IAEA3Ds`](https://github.com/imronuke/KOMODO/blob/master/smpl/static/IAEA3Ds) input by
+for example, to run the [`IAEA3Ds`](https://github.com/imronuke/KOMODO/blob/master/smpl/static/IAEA3Ds) input:
 
 ```
 komodo smpl/static/IAEA3Ds
 ```
 
-If you see `KOMODO EXIT NORMALLY` at the end of terminal output, then congratulations! you have successfully installed KOMODO. By the way, it should take about 0.2 seconds for KOMODO to solve IAEA3Ds problem if you build using gfortran in a typical today's computer. The way to build using Intel fortran is similar, just change `gfortran` with `ifort` in the commands above.
+(or `./build/komodo smpl/static/IAEA3Ds` if you did not install it). If you see `KOMODO EXIT NORMALLY` at the end of the terminal output, congratulations! You have successfully built KOMODO.
+
+To rebuild after updating the source codes (for example after `git pull`), run `cmake --build build` again, followed by `sudo cmake --install build` if you installed KOMODO.
 
 ## Building in Mac OS
-The way to install KOMODO on Mac OS is similar to installing KOMODO on Ubuntu. First you need to install gfortran to your computer. You can find the information on how to install gfortran for Mac OS from [here](https://gcc.gnu.org/wiki/GFortranBinariesMacOS). And instead of executing this command as you were supposed to do in Ubuntu
+Install the compiler, CMake, and HDF5, for example with [Homebrew](https://brew.sh) (the `gcc` package provides gfortran):
 
 ```
-sudo ./install.sh
+brew install gcc cmake hdf5
 ```
 
-you shall execute this command in Mac OS
-
-```
-sudo ./mac_install.sh
-```
-
-The rest of the steps are the same.
-
+The rest of the steps are the same as in Ubuntu.
 
 ## Building in Windows
-There are at least two ways installing KOMODO on Windows.
+The recommended way is the Windows Subsystem for Linux (WSL). Install Ubuntu from the Microsoft Store, open the Ubuntu app, and follow the steps for Ubuntu above.
 
-### Using Windows Subsystem for Linux (WSL) in Windows 10
-Using this way, you can go to Microsoft Store and install Ubuntu from there for free. Open the Ubuntu app and follow the same steps on installing KOMODO on Ubuntu OS.
+## Build options
+Options are passed with `-D` when configuring:
 
-### Using min-GW
-If you want install quickly on Windows, you can consider using min-GW.
+| Option | Default | Description |
+| --- | --- | --- |
+| `HDF5_OUTPUT` | `ON` | Enable the [`%HDF5`](https://imronuke.github.io/KOMODO/hdf5) output card. Use `-DHDF5_OUTPUT=OFF` to build without the HDF5 library |
+| `DEBUG` | `OFF` | Build with debugging flags (backtrace, bounds checking, floating-point traps) |
+| `GPU` | `OFF` | Build with OpenACC for GPUs using the NVIDIA `nvfortran` compiler |
 
-Here is step by step:
-1. Download the [KOMODO zip files](https://github.com/imronuke/KOMODO/archive/master.zip) from Github then extract that zip file.
-2. Download min-GW from [here](https://github.com/skeeto/w64devkit/releases). Direct link to [64-bit version](https://github.com/skeeto/w64devkit/releases/download/v1.23.0/w64devkit-fortran-1.23.0.zip) and the [32-bit version](https://github.com/skeeto/w64devkit/releases/download/v1.23.0/w64devkit-i686-fortran-1.23.0.zip). Then also unzip min-GW.
-3. Run ```w64devkit.exe``` inside min-GW folder, a command prompt will be popped out.
-4. In the command prompt, go to the downloaded KOMODO folder. Use ```cd d:``` command to navigate to the D drive.
-5. Inside the KOMODO folder, run the following command
-
-    ```
-    ./install.sh
-    ```
-6. An executable ```komodo.exe``` should be generated.
-7. Run a test 
+For example, to build without HDF5:
 
 ```
-./komodo.exe smpl\static\IAEA3Ds
+cmake -S . -B build -DHDF5_OUTPUT=OFF
+cmake --build build
 ```
 
-If you see `KOMODO EXIT NORMALLY` at the end of terminal output, then congratulations! you have successfully installed KOMODO on Windows.
+To change `HDF5_OUTPUT` or `DEBUG`, run the `cmake -S . -B build ...` command again with the new value and rebuild. To switch `GPU` on or off, delete the `build` folder first (`rm -rf build`), because CMake keeps the compiler chosen at the first configuration.
