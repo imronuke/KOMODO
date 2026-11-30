@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: Build and test (HDF5 ${{ matrix.hdf5 }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - hdf5: "ON"
+            coverage: true
+          - hdf5: "OFF"
+            coverage: false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran cmake libhdf5-dev
+
+      - name: Remove %HDF5 cards (HDF5 off)
+        # Without HDF5 the %HDF5 card is an input error.
+        if: matrix.hdf5 == 'OFF'
+        run: sed -i '/^%HDF5/d' smpl/static/IAEA3Ds smpl/transient/LMW
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DHDF5_OUTPUT=${{ matrix.hdf5 }} \
+            -DCMAKE_Fortran_FLAGS="${{ matrix.coverage && '--coverage' || '' }}"
+          cmake --build build -j
+
+      - name: Regression check against expected results
+        run: ./test.sh check
+
+      - name: Run sample inputs
+        # Run from the repository root: some inputs give card and XTAB files relative to it.
+        run: |
+          status=0
+          for f in static/IAEA3Ds static/FDM static/PNM static/DVP static/CBCsearch \
+                   static/adjoint static/fixed_source static/MOX/part3_helios \
+                   static/NEACRP/A1 transient/LMW transient/MOX/part4_helios \
+                   transient/NEACRP/A1t; do
+            # KOMODO exits with status 0 even after an input error, so check the final message.
+            if build/komodo "smpl/$f" > run.log 2>&1 && grep -q "KOMODO EXIT NORMALLY" run.log; then
+              echo "PASS $f"
+            else
+              echo "FAIL $f"
+              tail -n 20 run.log
+              status=1
+            fi
+          done
+          exit $status
+
+      - name: Generate coverage reports
+        if: matrix.coverage
+        run: |
+          mkdir -p coverage
+          cd coverage
+          gcov -p ../build/CMakeFiles/komodo.dir/src/*.gcda > /dev/null
+
+      - name: Upload coverage to Codecov
+        if: matrix.coverage
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          directory: ./coverage
+          fail_ci_if_error: false

@@ -126,7 +126,7 @@ komodo [INPUT_FILE_PATH_NAME]
 for example, you can run [`IAEA3Ds`](https://github.com/imronuke/KOMODO/blob/master/smpl/static/IAEA3Ds) input by
 
 ```
-komodo /home/imronuke/smpl/static/IAEA3Ds
+komodo smpl/static/IAEA3Ds
 ```
 
 While in Windows, for example, you can run as follow

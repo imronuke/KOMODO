@@ -35,6 +35,7 @@ Environment overrides:
   BASELINE_STAGE0_EXPECT_PNM_KEFF
 
   BASELINE_STAGE0_TOL_KEFF
+  BASELINE_STAGE0_TOL_SEARCH_KEFF  (final keff of the A1 and A2 critical boron searches)
   BASELINE_STAGE0_TOL_BORON
   BASELINE_STAGE0_TOL_REACTIVITY
   BASELINE_STAGE0_TOL_REL_POWER
@@ -77,12 +78,15 @@ expect_a1t_coarse_outlet_mod_temp="${BASELINE_STAGE0_EXPECT_A1T_COARSE_OUTLET_MO
 expect_a1t_coarse_avg_mod_dens="${BASELINE_STAGE0_EXPECT_A1T_COARSE_AVG_MOD_DENS:-746.2}"
 expect_a1t_coarse_outlet_mod_dens="${BASELINE_STAGE0_EXPECT_A1T_COARSE_OUTLET_MOD_DENS:-739.8}"
 expect_a2_boron="${BASELINE_STAGE0_EXPECT_A2_BORON:-1154.05}"
-expect_a2_keff="${BASELINE_STAGE0_EXPECT_A2_KEFF:-1.00001}"
+expect_a2_keff="${BASELINE_STAGE0_EXPECT_A2_KEFF:-1.00000}"
 expect_adjoint_keff="${BASELINE_STAGE0_EXPECT_ADJOINT_KEFF:-1.029090}"
 expect_biblis_keff="${BASELINE_STAGE0_EXPECT_BIBLIS_KEFF:-1.025119}"
 expect_pnm_keff="${BASELINE_STAGE0_EXPECT_PNM_KEFF:-1.029604}"
 
 tol_keff="${BASELINE_STAGE0_TOL_KEFF:-5e-6}"
+# Critical boron searches stop at |keff - 1| < 1e-5 and print keff with 5 decimals, so their
+# final keff may be anywhere in 0.99999..1.00001 depending on compiler and CPU round-off.
+tol_search_keff="${BASELINE_STAGE0_TOL_SEARCH_KEFF:-1.5e-5}"
 tol_boron="${BASELINE_STAGE0_TOL_BORON:-0.10}"
 tol_reactivity="${BASELINE_STAGE0_TOL_REACTIVITY:-5e-4}"
 tol_rel_power="${BASELINE_STAGE0_TOL_REL_POWER:-1e-2}"
@@ -100,14 +104,17 @@ run_stage0() {
     "${KOMODO_BIN}" "${RUN_DIR}/A1t_coarse" > "${RUN_DIR}/A1t_coarse.stdout" 2>&1
   fi
 
+  # NEACRP inputs refer to card files relative to the repository root; KOMODO resolves
+  # them from the working directory, so make them absolute for runs from any directory.
   if [[ "${CASES}" == *"A1"* ]]; then
-    sed 's#/home/imronuke/github/tsuiyong/KOMODO#/home/imronuke/git/KOMODO#g' \
+    sed "s#FILE smpl/#FILE ${ROOT_DIR}/smpl/#g" \
       "${ROOT_DIR}/smpl/static/NEACRP/A1" > "${RUN_DIR}/A1"
     "${KOMODO_BIN}" "${RUN_DIR}/A1" > "${RUN_DIR}/A1.stdout" 2>&1
   fi
 
   if [[ "${CASES}" == *"A2"* ]]; then
-    cp "${ROOT_DIR}/smpl/static/NEACRP/A2" "${RUN_DIR}/A2"
+    sed "s#FILE smpl/#FILE ${ROOT_DIR}/smpl/#g" \
+      "${ROOT_DIR}/smpl/static/NEACRP/A2" > "${RUN_DIR}/A2"
     "${KOMODO_BIN}" "${RUN_DIR}/A2" > "${RUN_DIR}/A2.stdout" 2>&1
   fi
 
@@ -289,7 +296,7 @@ check_stage0() {
 
   assert_close "IAEA3Ds keff" "${iaea3ds_keff}" "${expect_iaea3ds_keff}" "${tol_keff}"
   assert_close "A1 final boron" "${a1_boron}" "${expect_a1_boron}" "${tol_boron}"
-  assert_close "A1 final keff" "${a1_keff}" "${expect_a1_keff}" "${tol_keff}"
+  assert_close "A1 final keff" "${a1_keff}" "${expect_a1_keff}" "${tol_search_keff}"
 
   assert_equal "A1t_coarse peak step" "${a1t_coarse_peak_step}" "${expect_a1t_coarse_peak_step}"
   assert_close "A1t_coarse peak relative power" "${a1t_coarse_peak_relp}" "${expect_a1t_coarse_peak_rel_power}" "${tol_rel_power}"
@@ -306,7 +313,7 @@ check_stage0() {
   assert_close "A1t_coarse outlet moderator density" "${a1t_coarse_outlet_mod_dens}" "${expect_a1t_coarse_outlet_mod_dens}" "1e-9"
 
   assert_close "A2 final boron" "${a2_boron}" "${expect_a2_boron}" "${tol_boron}"
-  assert_close "A2 final keff" "${a2_keff}" "${expect_a2_keff}" "${tol_keff}"
+  assert_close "A2 final keff" "${a2_keff}" "${expect_a2_keff}" "${tol_search_keff}"
 
   assert_close "Adjoint keff" "${adjoint_keff}" "${expect_adjoint_keff}" "${tol_keff}"
   assert_close "BIBLIS keff" "${biblis_keff}" "${expect_biblis_keff}" "${tol_keff}"

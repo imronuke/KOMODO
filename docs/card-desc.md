@@ -51,8 +51,10 @@ In the main input, we may refer to the `neacrp_xsec` file by telling KOMODO the 
 ```
 ! XSEC CARD
 %XSEC
-FILE /home/imronuke/KOMODO/smpl/static/NEACRP/neacrp_xsec
+FILE smpl/static/NEACRP/neacrp_xsec
 ```
+
+The path can be absolute (for example `FILE /home/user/KOMODO/smpl/static/NEACRP/neacrp_xsec`) or relative as above. A relative path is resolved from the directory where you run KOMODO, not from the directory of the input file. The sample inputs use paths relative to the KOMODO root folder (for `FILE` cards and the `%XTAB` file paths in the MOX samples), so run them from that folder, e.g. `komodo smpl/static/NEACRP/A1`. File paths are limited to 100 characters.
 
 
 # Card Description
