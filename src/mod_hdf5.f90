@@ -138,7 +138,6 @@ contains
       integer(HID_T) :: steps_id, step_id, global_id, node_id
       integer :: ierr
       character(len = 6) :: step_name
-      character(len = 20) :: normalization
       real(dp) :: rho
       real(dp) :: current_power
       real(dp) :: raw_power
@@ -158,11 +157,6 @@ contains
       if (.not. h5_file_open) call hdf5_open_file()
 
       write(step_name, '(I6.6)') step
-      if (h5_has_thermal) then
-         normalization = 'absolute'
-      else
-         normalization = 'relative'
-      end if
 
       current_power = 0._dp
       if (h5_has_thermal) then
@@ -189,16 +183,6 @@ contains
       call h5gcreate_f(step_id, 'node', node_id, ierr)
 
       call write_real_scalar(global_id, 'time_s', time_s)
-      call write_string(global_id, 'normalization', trim(normalization))
-      if (h5_has_thermal) then
-         call write_string(global_id, 'flux_units', 'n/cm2/s')
-         call write_string(global_id, 'reaction_rate_units', '1/s')
-         call write_string(global_id, 'power_density_units', 'kW/cm3')
-      else
-         call write_string(global_id, 'flux_units', 'relative')
-         call write_string(global_id, 'reaction_rate_units', 'relative')
-         call write_string(global_id, 'power_density_units', 'relative_per_cm3')
-      end if
 
       if (present(reactivity)) then
          rho = reactivity
@@ -347,6 +331,20 @@ contains
       call write_string(metadata_id, 'mode', trim(mode))
       call write_int_scalar(metadata_id, 'has_thermal_hydraulics', merge(1, 0, h5_has_thermal))
       call write_int_scalar(metadata_id, 'has_transient', merge(1, 0, h5_has_transient))
+
+      ! Normalization and units depend only on whether T-H is on, so they are written once here.
+      if (h5_has_thermal) then
+         call write_string(metadata_id, 'normalization', 'absolute')
+         call write_string(metadata_id, 'flux_units', 'n/cm2/s')
+         call write_string(metadata_id, 'reaction_rate_units', '1/s')
+         call write_string(metadata_id, 'power_density_units', 'kW/cm3')
+      else
+         call write_string(metadata_id, 'normalization', 'relative')
+         call write_string(metadata_id, 'flux_units', 'relative')
+         call write_string(metadata_id, 'reaction_rate_units', 'relative')
+         call write_string(metadata_id, 'power_density_units', 'relative_per_cm3')
+      end if
+
       call write_string(metadata_id, 'node_field_precision', &
          merge('single', 'double', h5_single_precision))
       if (any(h5_node_field_excluded)) then
