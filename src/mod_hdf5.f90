@@ -30,15 +30,18 @@ module hdf5_output
    logical :: h5_single_precision = .false.
    integer, parameter :: sp = selected_real_kind(6, 37)
 
-   ! Per-node physics fields that users may leave out with EXCLUDE in the %HDF5 card.
+   ! Per-node fields that users may leave out with EXCLUDE in the %HDF5 card.
    ! Names are the dataset names written under steps/<step>/node.
-   integer, parameter :: n_node_fields = 8
+   ! The last four are the depletion state; they are always written in double precision.
+   integer, parameter :: n_node_fields = 12
    integer, parameter :: node_field_name_len = 32
    character(len = node_field_name_len), dimension(n_node_fields), parameter :: &
       hdf5_node_field_names = [character(len = node_field_name_len) :: &
       'flux', 'nu_fission_rate', 'power_density', 'fuel_temperature_K', &
       'moderator_temperature_K', 'coolant_density_g_cm3', &
-      'fuel_centerline_temperature_K', 'clad_surface_temperature_K']
+      'fuel_centerline_temperature_K', 'clad_surface_temperature_K', &
+      'burnup_MWd_kgHM', 'history_boron_ppm', 'history_moderator_temperature_K', &
+      'history_fuel_temperature_K']
    logical, dimension(n_node_fields) :: h5_node_field_excluded = .false.
 
 #ifdef HDF5_OUTPUT
@@ -251,13 +254,13 @@ contains
 
       call write_node_field_2d(node_id, 'flux', flux)
       if (present(node_burnup)) then
-         call write_real_1d(node_id, 'burnup_MWd_kgHM', node_burnup)
+         call write_node_state_1d(node_id, 'burnup_MWd_kgHM', node_burnup)
       end if
-      if (present(history_boron)) call write_real_1d(node_id, 'history_boron_ppm', history_boron)
+      if (present(history_boron)) call write_node_state_1d(node_id, 'history_boron_ppm', history_boron)
       if (present(history_moderator_temperature)) &
-         call write_real_1d(node_id, 'history_moderator_temperature_K', history_moderator_temperature)
+         call write_node_state_1d(node_id, 'history_moderator_temperature_K', history_moderator_temperature)
       if (present(history_fuel_temperature)) &
-         call write_real_1d(node_id, 'history_fuel_temperature_K', history_fuel_temperature)
+         call write_node_state_1d(node_id, 'history_fuel_temperature_K', history_fuel_temperature)
 
       allocate(power_density(nnod))
       if (h5_has_thermal) then
@@ -320,10 +323,10 @@ contains
       call h5gcreate_f(step_id, 'node', node_id, ierr)
 
       call write_real_scalar(global_id, 'time_days', 0._dp)
-      call write_real_1d(node_id, 'burnup_MWd_kgHM', node_burnup)
-      call write_real_1d(node_id, 'history_boron_ppm', history_boron)
-      call write_real_1d(node_id, 'history_moderator_temperature_K', history_moderator_temperature)
-      call write_real_1d(node_id, 'history_fuel_temperature_K', history_fuel_temperature)
+      call write_node_state_1d(node_id, 'burnup_MWd_kgHM', node_burnup)
+      call write_node_state_1d(node_id, 'history_boron_ppm', history_boron)
+      call write_node_state_1d(node_id, 'history_moderator_temperature_K', history_moderator_temperature)
+      call write_node_state_1d(node_id, 'history_fuel_temperature_K', history_fuel_temperature)
 
       call h5gclose_f(node_id, ierr)
       call h5gclose_f(global_id, ierr)
@@ -391,7 +394,7 @@ contains
 
       integer(HID_T), intent(in) :: metadata_id
 
-      call write_int_scalar(metadata_id, 'schema_version', 1)
+      call write_int_scalar(metadata_id, 'schema_version', 2)
       call write_string(metadata_id, 'code_name', 'KOMODO')
       call write_string(metadata_id, 'input_file', trim(h5_input_name))
       call write_string(metadata_id, 'mode', trim(mode))
@@ -678,6 +681,22 @@ contains
       deallocate(buffer)
 
    end subroutine write_node_field_2d
+
+   !******************************************************************************!
+
+   subroutine write_node_state_1d(loc_id, name, data)
+
+      ! Write a per-node depletion state field (burnup, history) unless it is excluded.
+      ! Always double precision, so the state keeps full accuracy.
+
+      integer(HID_T), intent(in) :: loc_id
+      character(len = *), intent(in) :: name
+      real(dp), dimension(:), intent(in) :: data
+
+      if (is_excluded_node_field(name)) return
+      call write_real_1d(loc_id, name, data)
+
+   end subroutine write_node_state_1d
 
    !******************************************************************************!
 
