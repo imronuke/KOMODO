@@ -4255,10 +4255,18 @@ module io
       !
       ! Purpose:
       !    To read HDF5 output card in input.
+      !    Every entry is optional and may come in any order:
+      !       <file name>        HDF5 file name (default: <input name>.h5)
+      !       PRECISION SINGLE   store per-node physics fields in single precision
+      !       PRECISION DOUBLE   store them in double precision (default)
+      !       EXCLUDE <names>    per-node fields not to write, separated by spaces or commas;
+      !                          may be repeated (names as in hdf5_node_field_names)
       !
 
       use sdata, only: mode
-      use hdf5_output, only: hdf5_configure, hdf5_is_compiled
+      use utils, only: upper_case
+      use hdf5_output, only: hdf5_configure, hdf5_is_compiled, &
+         hdf5_node_field_names, hdf5_node_field_id
 
       implicit none
 
@@ -4266,16 +4274,81 @@ module io
 
       integer :: ln
       integer :: ios
+      integer :: blank
+      integer :: i
+      integer :: n_excluded
+      logical :: has_file_name
+      logical :: single_precision
       character(len = 200) :: h5_file
+      character(len = 200) :: entry
+      character(len = 200) :: keyword
+      character(len = 200) :: value
+      character(len = 200) :: names
+      character(len = 200) :: field
+      character(len = 32), dimension(size(hdf5_node_field_names)) :: excluded
 
       h5_file = trim(iname) // '.h5'
+      has_file_name = .false.
+      single_precision = .false.
+      n_excluded = 0
 
-      read(xbunit, '(A2,I5,A200)', iostat = ios) ind, ln, h5_file
-      if (ios == 0) then
-         h5_file = trim(adjustl(h5_file))
-      else
-         h5_file = trim(iname) // '.h5'
-      end if
+      do
+         read(xbunit, '(A2,I5,A200)', iostat = ios) ind, ln, entry
+         if (ios /= 0) exit
+         entry = adjustl(entry)
+         if (len_trim(entry) == 0) cycle
+
+         blank = index(entry, ' ')
+         keyword = upper_case(entry(1:blank - 1))
+         if (trim(keyword) == 'PRECISION') then
+            value = upper_case(adjustl(entry(blank + 1:)))
+            select case (trim(value))
+               case ('SINGLE')
+                  single_precision = .true.
+               case ('DOUBLE')
+                  single_precision = .false.
+               case default
+                  write(ounit, 1041) ln, trim(entry)
+                  write(*, 1041) ln, trim(entry)
+                  stop
+            end select
+         else if (trim(keyword) == 'EXCLUDE') then
+            names = entry(blank + 1:)
+            do i = 1, len(names)
+               if (names(i:i) == ',') names(i:i) = ' '
+            end do
+            names = adjustl(names)
+            if (len_trim(names) == 0) then
+               write(ounit, 1043) ln, trim(entry)
+               write(*, 1043) ln, trim(entry)
+               call list_node_fields()
+               stop
+            end if
+            do while (len_trim(names) > 0)
+               blank = index(names, ' ')
+               field = names(1:blank - 1)
+               names = adjustl(names(blank:))
+               if (hdf5_node_field_id(field) == 0) then
+                  write(ounit, 1044) ln, trim(field)
+                  write(*, 1044) ln, trim(field)
+                  call list_node_fields()
+                  stop
+               end if
+               if (.not. any(excluded(1:n_excluded) == &
+                  hdf5_node_field_names(hdf5_node_field_id(field)))) then
+                  n_excluded = n_excluded + 1
+                  excluded(n_excluded) = hdf5_node_field_names(hdf5_node_field_id(field))
+               end if
+            end do
+         else if (.not. has_file_name) then
+            h5_file = trim(entry)
+            has_file_name = .true.
+         else
+            write(ounit, 1042) ln, trim(entry)
+            write(*, 1042) ln, trim(entry)
+            stop
+         end if
+      end do
 
       write(ounit, *)
       write(ounit, *)
@@ -4290,13 +4363,46 @@ module io
 
       call hdf5_configure(trim(h5_file), trim(iname), bther == 1, &
       trim(mode) == 'RODEJECT', bcrod == 1, &
-      bbcon == 1 .or. bcbcs == 1 .or. trim(mode) == 'BCSEARCH')
+      bbcon == 1 .or. bcbcs == 1 .or. trim(mode) == 'BCSEARCH', &
+      single_precision = single_precision, excluded_fields = excluded(1:n_excluded))
 
       write(ounit, '(2x, A, A)') 'HDF5 FILE WILL BE GENERATED : ', trim(h5_file)
+      write(ounit, '(2x, A, A)') 'HDF5 NODE FIELD PRECISION   : ', &
+      trim(merge('SINGLE', 'DOUBLE', single_precision))
+      if (n_excluded > 0) then
+         write(ounit, '(2x, A, *(A, :, ", "))') 'HDF5 EXCLUDED NODE FIELDS   : ', &
+         (trim(excluded(i)), i = 1, n_excluded)
+      end if
       if (scr) then
          write(*, *)
          write(*, '(2x, A, A)') 'HDF5 FILE WILL BE GENERATED : ', trim(h5_file)
+         write(*, '(2x, A, A)') 'HDF5 NODE FIELD PRECISION   : ', &
+         trim(merge('SINGLE', 'DOUBLE', single_precision))
+         if (n_excluded > 0) then
+            write(*, '(2x, A, *(A, :, ", "))') 'HDF5 EXCLUDED NODE FIELDS   : ', &
+            (trim(excluded(i)), i = 1, n_excluded)
+         end if
       end if
+
+      1041 format(2x, 'AT LINE', i3, ' : %HDF5 PRECISION MUST BE SINGLE OR DOUBLE : ', a)
+      1042 format(2x, 'AT LINE', i3, ' : UNRECOGNIZED %HDF5 ENTRY (FILE NAME ALREADY GIVEN) : ', a)
+      1043 format(2x, 'AT LINE', i3, ' : %HDF5 EXCLUDE NEEDS AT LEAST ONE FIELD NAME : ', a)
+      1044 format(2x, 'AT LINE', i3, ' : UNKNOWN %HDF5 FIELD NAME : ', a)
+
+   contains
+
+      subroutine list_node_fields()
+
+         integer :: j
+
+         write(ounit, '(2x, A)') 'FIELDS THAT CAN BE EXCLUDED:'
+         write(*, '(2x, A)') 'FIELDS THAT CAN BE EXCLUDED:'
+         do j = 1, size(hdf5_node_field_names)
+            write(ounit, '(4x, A)') trim(hdf5_node_field_names(j))
+            write(*, '(4x, A)') trim(hdf5_node_field_names(j))
+         end do
+
+      end subroutine list_node_fields
 
    end subroutine inp_hdf5
 
