@@ -31,7 +31,7 @@ module hdf5_output
    integer, parameter :: sp = selected_real_kind(6, 37)
 
    ! Per-node fields that users may leave out with EXCLUDE in the %HDF5 card.
-   ! Names are the dataset names written under steps/<step>/node.
+   ! Names are the dataset names written under /node.
    ! The last four are the depletion state; they are always written in double precision.
    integer, parameter :: n_node_fields = 12
    integer, parameter :: node_field_name_len = 32
@@ -46,6 +46,23 @@ module hdf5_output
 
 #ifdef HDF5_OUTPUT
    integer(HID_T) :: h5_file_id
+
+   ! Time-major series: one extendable dataset per quantity, created on its first write, with
+   ! the step as the fastest-varying axis (Fortran dimension 1, so readers see it last).
+   ! Consecutive steps then sit side by side inside a chunk, and gzip can exploit how little
+   ! values change between steps. Each series keeps its dataset open with a chunk cache that
+   ! holds one chunk, so a chunk is compressed once, when it is full or the file is closed.
+   integer, parameter :: max_series = 64
+   integer :: n_series = 0
+   character(len = 80), dimension(max_series) :: series_path = ''
+   integer(HID_T), dimension(max_series) :: series_dset_id
+   integer, dimension(max_series) :: series_rank
+   integer(HSIZE_T), dimension(3, max_series) :: series_extent
+   logical, dimension(max_series) :: series_single
+   integer :: h5_chunk_steps = 1
+
+   integer, parameter :: min_compress_size = 1000
+   integer, parameter :: deflate_level = 4
 #endif
 
 contains
@@ -146,9 +163,6 @@ contains
       real(dp), dimension(:), optional, intent(in) :: history_fuel_temperature
 
 #ifdef HDF5_OUTPUT
-      integer(HID_T) :: steps_id, step_id, global_id, node_id
-      integer :: ierr
-      character(len = 6) :: step_name
       real(dp) :: rho
       real(dp) :: current_power
       real(dp) :: raw_power
@@ -166,8 +180,6 @@ contains
       if (.not. hdf5_is_active) return
 
       if (.not. h5_file_open) call hdf5_open_file()
-
-      write(step_name, '(I6.6)') step
 
       current_power = 0._dp
       if (h5_has_thermal) then
@@ -188,41 +200,36 @@ contains
          flux = f0
       end if
 
-      call h5gopen_f(h5_file_id, 'steps', steps_id, ierr)
-      call h5gcreate_f(steps_id, trim(step_name), step_id, ierr)
-      call h5gcreate_f(step_id, 'global', global_id, ierr)
-      call h5gcreate_f(step_id, 'node', node_id, ierr)
-
       if (h5_has_depletion) then
          ! Depletion step k is interval k: time and burnup at its end, solution at its start.
-         call write_real_scalar(global_id, 'time_days', time_s / 86400._dp)
+         call write_global_scalar(step, 'time_days', time_s / 86400._dp)
       else
-         call write_real_scalar(global_id, 'time_s', time_s)
+         call write_global_scalar(step, 'time_s', time_s)
       end if
 
       if (h5_has_depletion) then
          ! BCSEARCH keeps keff at 1, so reactivity is only meaningful for FORWARD depletion.
          if (mode == 'FORWARD' .and. ke /= 0._dp) then
             rho = (ke - 1._dp) / ke
-            call write_real_scalar(global_id, 'keff', ke)
-            call write_real_scalar(global_id, 'reactivity', rho)
-            call write_real_scalar(global_id, 'reactivity_pcm', rho * 1.e5_dp)
+            call write_global_scalar(step, 'keff', ke)
+            call write_global_scalar(step, 'reactivity', rho)
+            call write_global_scalar(step, 'reactivity_pcm', rho * 1.e5_dp)
          end if
       else if (present(reactivity)) then
          rho = reactivity
-         call write_real_scalar(global_id, 'reactivity', rho)
-         call write_real_scalar(global_id, 'reactivity_pcm', rho * 1.e5_dp)
+         call write_global_scalar(step, 'reactivity', rho)
+         call write_global_scalar(step, 'reactivity_pcm', rho * 1.e5_dp)
          if (h5_has_transient .and. ctbeta > 0._dp) then
-            call write_real_scalar(global_id, 'reactivity_dollar', rho / ctbeta)
+            call write_global_scalar(step, 'reactivity_dollar', rho / ctbeta)
          end if
       else if (mode /= 'FIXEDSRC' .and. ke /= 0._dp) then
          rho = (ke - 1._dp) / ke
-         call write_real_scalar(global_id, 'reactivity', rho)
-         call write_real_scalar(global_id, 'reactivity_pcm', rho * 1.e5_dp)
+         call write_global_scalar(step, 'reactivity', rho)
+         call write_global_scalar(step, 'reactivity_pcm', rho * 1.e5_dp)
       end if
 
       if (h5_has_thermal) then
-         call write_real_scalar(global_id, 'power_W', current_power)
+         call write_global_scalar(step, 'power_W', current_power)
       end if
 
       if (h5_has_boron) then
@@ -231,36 +238,36 @@ contains
          else
             boron = bcon
          end if
-         call write_real_scalar(global_id, 'boron_concentration_ppm', boron)
+         call write_global_scalar(step, 'boron_concentration_ppm', boron)
       end if
 
       if (h5_has_control_rods .and. allocated(bpos)) then
-         call write_real_1d(global_id, 'control_rod_bank_position_step', bpos)
+         call write_global_1d(step, 'control_rod_bank_position_step', bpos)
          allocate(rod_position_cm(size(bpos)))
          rod_position_cm = pos0 + bpos * ssize
-         call write_real_1d(global_id, 'control_rod_bank_position_cm', rod_position_cm)
+         call write_global_1d(step, 'control_rod_bank_position_cm', rod_position_cm)
          deallocate(rod_position_cm)
       end if
 
       if (h5_has_thermal) then
-         call write_real_scalar(global_id, 'max_fuel_temperature_K', maxval(ftem))
-         call write_real_scalar(global_id, 'averaged_fuel_temperature_K', active_average(ftem))
-         call write_real_scalar(global_id, 'max_fuel_centerline_temperature_K', maxval(tfm(:, 1)))
-         call write_real_scalar(global_id, 'max_moderator_temperature_K', maxval(mtem))
-         call write_real_scalar(global_id, 'averaged_moderator_temperature_K', active_average(mtem))
-         call write_real_scalar(global_id, 'max_coolant_density_g_cm3', maxval(cden))
-         call write_real_scalar(global_id, 'averaged_coolant_density_g_cm3', active_average(cden))
+         call write_global_scalar(step, 'max_fuel_temperature_K', maxval(ftem))
+         call write_global_scalar(step, 'averaged_fuel_temperature_K', active_average(ftem))
+         call write_global_scalar(step, 'max_fuel_centerline_temperature_K', maxval(tfm(:, 1)))
+         call write_global_scalar(step, 'max_moderator_temperature_K', maxval(mtem))
+         call write_global_scalar(step, 'averaged_moderator_temperature_K', active_average(mtem))
+         call write_global_scalar(step, 'max_coolant_density_g_cm3', maxval(cden))
+         call write_global_scalar(step, 'averaged_coolant_density_g_cm3', active_average(cden))
       end if
 
-      call write_node_field_2d(node_id, 'flux', flux)
+      call write_node_field_2d(step, 'flux', flux)
       if (present(node_burnup)) then
-         call write_node_state_1d(node_id, 'burnup_MWd_kgHM', node_burnup)
+         call write_node_state_1d(step, 'burnup_MWd_kgHM', node_burnup)
       end if
-      if (present(history_boron)) call write_node_state_1d(node_id, 'history_boron_ppm', history_boron)
+      if (present(history_boron)) call write_node_state_1d(step, 'history_boron_ppm', history_boron)
       if (present(history_moderator_temperature)) &
-         call write_node_state_1d(node_id, 'history_moderator_temperature_K', history_moderator_temperature)
+         call write_node_state_1d(step, 'history_moderator_temperature_K', history_moderator_temperature)
       if (present(history_fuel_temperature)) &
-         call write_node_state_1d(node_id, 'history_fuel_temperature_K', history_fuel_temperature)
+         call write_node_state_1d(step, 'history_fuel_temperature_K', history_fuel_temperature)
 
       allocate(power_density(nnod))
       if (h5_has_thermal) then
@@ -268,31 +275,26 @@ contains
       else
          power_density = relative_power / vdel
       end if
-      call write_node_field_1d(node_id, 'power_density', power_density)
+      call write_node_field_1d(step, 'power_density', power_density)
       deallocate(power_density)
 
       allocate(reaction_rate(nnod, ng))
       reaction_rate = flux * nuf
-      call write_node_field_2d(node_id, 'nu_fission_rate', reaction_rate)
+      call write_node_field_2d(step, 'nu_fission_rate', reaction_rate)
       deallocate(reaction_rate)
 
       if (h5_has_thermal) then
-         call write_node_field_1d(node_id, 'fuel_temperature_K', ftem)
-         call write_node_field_1d(node_id, 'moderator_temperature_K', mtem)
-         call write_node_field_1d(node_id, 'coolant_density_g_cm3', cden)
+         call write_node_field_1d(step, 'fuel_temperature_K', ftem)
+         call write_node_field_1d(step, 'moderator_temperature_K', mtem)
+         call write_node_field_1d(step, 'coolant_density_g_cm3', cden)
 
          allocate(centerline(nnod), clad_surface(nnod))
          centerline = tfm(:, 1)
          clad_surface = tfm(:, nt + 1)
-         call write_node_field_1d(node_id, 'fuel_centerline_temperature_K', centerline)
-         call write_node_field_1d(node_id, 'clad_surface_temperature_K', clad_surface)
+         call write_node_field_1d(step, 'fuel_centerline_temperature_K', centerline)
+         call write_node_field_1d(step, 'clad_surface_temperature_K', clad_surface)
          deallocate(centerline, clad_surface)
       end if
-
-      call h5gclose_f(node_id, ierr)
-      call h5gclose_f(global_id, ierr)
-      call h5gclose_f(step_id, ierr)
-      call h5gclose_f(steps_id, ierr)
 
       deallocate(flux, relative_power)
 #endif
@@ -311,27 +313,14 @@ contains
       real(dp), dimension(:), intent(in) :: history_moderator_temperature, history_fuel_temperature
 
 #ifdef HDF5_OUTPUT
-      integer(HID_T) :: steps_id, step_id, global_id, node_id
-      integer :: ierr
-
       if (.not. hdf5_is_active) return
       if (.not. h5_file_open) call hdf5_open_file()
 
-      call h5gopen_f(h5_file_id, 'steps', steps_id, ierr)
-      call h5gcreate_f(steps_id, '000000', step_id, ierr)
-      call h5gcreate_f(step_id, 'global', global_id, ierr)
-      call h5gcreate_f(step_id, 'node', node_id, ierr)
-
-      call write_real_scalar(global_id, 'time_days', 0._dp)
-      call write_node_state_1d(node_id, 'burnup_MWd_kgHM', node_burnup)
-      call write_node_state_1d(node_id, 'history_boron_ppm', history_boron)
-      call write_node_state_1d(node_id, 'history_moderator_temperature_K', history_moderator_temperature)
-      call write_node_state_1d(node_id, 'history_fuel_temperature_K', history_fuel_temperature)
-
-      call h5gclose_f(node_id, ierr)
-      call h5gclose_f(global_id, ierr)
-      call h5gclose_f(step_id, ierr)
-      call h5gclose_f(steps_id, ierr)
+      call write_global_scalar(0, 'time_days', 0._dp)
+      call write_node_state_1d(0, 'burnup_MWd_kgHM', node_burnup)
+      call write_node_state_1d(0, 'history_boron_ppm', history_boron)
+      call write_node_state_1d(0, 'history_moderator_temperature_K', history_moderator_temperature)
+      call write_node_state_1d(0, 'history_fuel_temperature_K', history_fuel_temperature)
 #endif
 
    end subroutine hdf5_write_depletion_initial
@@ -342,8 +331,24 @@ contains
 
 #ifdef HDF5_OUTPUT
       integer :: ierr
+      integer :: i
+      integer(HSIZE_T) :: n_steps
 
       if (h5_file_open) then
+         ! Give every series the same number of steps (missing entries are NaN), then close
+         ! them, which compresses and writes the chunks still held in their caches.
+         n_steps = 0
+         if (n_series > 0) n_steps = maxval(series_extent(1, 1:n_series))
+         do i = 1, n_series
+            if (series_extent(1, i) < n_steps) then
+               series_extent(1, i) = n_steps
+               call h5dset_extent_f(series_dset_id(i), series_extent(1:series_rank(i), i), ierr)
+            end if
+            call h5dclose_f(series_dset_id(i), ierr)
+         end do
+         n_series = 0
+         series_path = ''
+
          call h5fclose_f(h5_file_id, ierr)
          call h5close_f(ierr)
          h5_file_open = .false.
@@ -358,20 +363,14 @@ contains
 
    subroutine hdf5_open_file()
 
-      integer(HID_T) :: metadata_id, geometry_id, steps_id, fcpl_id
+      integer(HID_T) :: metadata_id, geometry_id, group_id
       integer :: ierr
 
       call h5open_f(ierr)
-
-      ! Every compressed dataset is a single chunk, but by default HDF5 gives each one a
-      ! chunk-index B-tree node sized for 64 chunks (about 2 KB). The smallest node size
-      ! cuts that to about 140 bytes and keeps the file readable by HDF5 1.8.
-      call h5pcreate_f(H5P_FILE_CREATE_F, fcpl_id, ierr)
-      call h5pset_istore_k_f(fcpl_id, 1, ierr)
-      call h5fcreate_f(trim(h5_file_name), H5F_ACC_TRUNC_F, h5_file_id, ierr, &
-         creation_prp = fcpl_id)
-      call h5pclose_f(fcpl_id, ierr)
+      call h5fcreate_f(trim(h5_file_name), H5F_ACC_TRUNC_F, h5_file_id, ierr)
       h5_file_open = .true.
+      n_series = 0
+      h5_chunk_steps = chunk_steps()
 
       call h5gcreate_f(h5_file_id, 'metadata', metadata_id, ierr)
       call write_metadata(metadata_id)
@@ -381,10 +380,70 @@ contains
       call write_geometry(geometry_id)
       call h5gclose_f(geometry_id, ierr)
 
-      call h5gcreate_f(h5_file_id, 'steps', steps_id, ierr)
-      call h5gclose_f(steps_id, ierr)
+      call h5gcreate_f(h5_file_id, 'global', group_id, ierr)
+      call h5gclose_f(group_id, ierr)
+      call h5gcreate_f(h5_file_id, 'node', group_id, ierr)
+      call h5gclose_f(group_id, ierr)
 
    end subroutine hdf5_open_file
+
+   !******************************************************************************!
+
+   integer function chunk_steps()
+
+      ! Steps per chunk = min(HDF5_MAX_CHUNK_STEPS, expected steps,
+      ! HDF5_MEMORY_BUDGET / bytes of node fields per step), at least 1.
+
+      use, intrinsic :: iso_fortran_env, only: int64
+      use sdata, only: ng, nnod, n_depl_intervals, ttot, tdiv, tstep1, tstep2
+      use constants, only: HDF5_MEMORY_BUDGET, MAX_CHUNK_STEPS
+
+      integer :: expected_steps, id, components, element_bytes
+      integer(int64) :: bytes_per_step
+
+      expected_steps = 1
+      if (h5_has_depletion) then
+         expected_steps = n_depl_intervals + 1
+      else if (h5_has_transient .and. tstep1 > 0._dp .and. tstep2 > 0._dp) then
+         expected_steps = 1 + nint(tdiv / tstep1) + nint((ttot - tdiv) / tstep2)
+      end if
+
+      bytes_per_step = 0
+      do id = 1, n_node_fields
+         if (.not. node_field_written(id)) cycle
+         components = 1
+         if (id <= 2) components = ng          ! flux and nu_fission_rate are per group
+         element_bytes = 8
+         if (id <= 8 .and. h5_single_precision) element_bytes = 4   ! depletion state stays double
+         bytes_per_step = bytes_per_step + int(nnod, int64) * components * element_bytes
+      end do
+
+      chunk_steps = min(MAX_CHUNK_STEPS, max(expected_steps, 1))
+      if (bytes_per_step > 0) &
+         chunk_steps = int(min(int(chunk_steps, int64), HDF5_MEMORY_BUDGET / bytes_per_step))
+      chunk_steps = max(chunk_steps, 1)
+
+   end function chunk_steps
+
+   !******************************************************************************!
+
+   logical function node_field_written(id)
+
+      ! Whether node field id is produced by this run and not excluded.
+
+      integer, intent(in) :: id
+
+      if (h5_node_field_excluded(id)) then
+         node_field_written = .false.
+      else if (id <= 3) then
+         node_field_written = .true.
+      else if (id <= 8) then
+         node_field_written = h5_has_thermal
+      else
+         node_field_written = h5_has_depletion
+      end if
+
+   end function node_field_written
 
    !******************************************************************************!
 
@@ -421,6 +480,7 @@ contains
          call write_string_1d(metadata_id, 'excluded_node_fields', &
             pack(hdf5_node_field_names, h5_node_field_excluded))
       end if
+      call write_int_scalar(metadata_id, 'steps_per_chunk', h5_chunk_steps)
       call write_int_scalar(metadata_id, 'number_of_groups', ng)
       call write_int_scalar(metadata_id, 'number_of_nodes', nnod)
       call write_int_scalar(metadata_id, 'nx', nx)
@@ -432,7 +492,7 @@ contains
 
       if (h5_has_thermal) then
          call write_real_scalar(metadata_id, 'full_power_W', pow)
-         ! With depletion the power level changes per interval and is stored in each step's power_W.
+         ! With depletion the power level changes per interval and is stored in global/power_W.
          if (.not. h5_has_depletion) then
             call write_real_scalar(metadata_id, 'percent_power', ppow)
             call write_real_scalar(metadata_id, 'operating_power_W', pow * ppow * 0.01_dp)
@@ -585,118 +645,244 @@ contains
 
    !******************************************************************************!
 
-   subroutine write_real_2d(loc_id, name, data)
+   subroutine write_global_scalar(step, name, value)
 
-      integer(HID_T), intent(in) :: loc_id
+      ! Write one step of a scalar series under /global; readers see shape (step).
+
+      integer, intent(in) :: step
       character(len = *), intent(in) :: name
-      real(dp), dimension(:, :), intent(in) :: data
+      real(dp), intent(in) :: value
 
-      integer(HID_T) :: space_id, dataset_id
-      integer(HSIZE_T), dimension(2) :: dims
-      integer :: ierr
-      real(dp), dimension(:, :), allocatable :: buffer
+      integer(HSIZE_T), dimension(0) :: no_components
 
-      allocate(buffer(size(data, 2), size(data, 1)))
-      buffer = transpose(data)
-      dims(1) = size(buffer, 1)
-      dims(2) = size(buffer, 2)
-      call h5screate_simple_f(2, dims, space_id, ierr)
-      call create_float_dataset(loc_id, name, H5T_NATIVE_DOUBLE, space_id, dims, .false., dataset_id)
-      call h5dwrite_f(dataset_id, H5T_NATIVE_DOUBLE, buffer, dims, ierr)
-      call h5dclose_f(dataset_id, ierr)
-      call h5sclose_f(space_id, ierr)
-      deallocate(buffer)
+      call write_series('global/' // trim(name), step, [value], no_components, .false.)
 
-   end subroutine write_real_2d
+   end subroutine write_global_scalar
 
    !******************************************************************************!
 
-   subroutine write_node_field_1d(loc_id, name, data)
+   subroutine write_global_1d(step, name, data)
 
-      ! Write a per-node physics field, in single precision when that option is on.
+      ! Write one step of a vector series under /global; readers see shape (component, step).
 
-      use, intrinsic :: iso_c_binding, only: c_loc
-
-      integer(HID_T), intent(in) :: loc_id
+      integer, intent(in) :: step
       character(len = *), intent(in) :: name
       real(dp), dimension(:), intent(in) :: data
 
-      integer(HID_T) :: space_id, dataset_id
-      integer(HSIZE_T), dimension(1) :: dims
-      integer :: ierr
-      real(sp), dimension(:), allocatable, target :: buffer
+      call write_series('global/' // trim(name), step, data, [int(size(data), HSIZE_T)], .false.)
+
+   end subroutine write_global_1d
+
+   !******************************************************************************!
+
+   subroutine write_node_field_1d(step, name, data)
+
+      ! Write one step of a per-node physics field, in single precision when that option is on.
+      ! Readers see shape (node, step).
+
+      integer, intent(in) :: step
+      character(len = *), intent(in) :: name
+      real(dp), dimension(:), intent(in) :: data
 
       if (is_excluded_node_field(name)) return
-
-      if (.not. h5_single_precision) then
-         call write_real_1d(loc_id, name, data)
-         return
-      end if
-
-      allocate(buffer(size(data, 1)))
-      buffer = to_single(data)
-      dims(1) = size(buffer, 1)
-      call h5screate_simple_f(1, dims, space_id, ierr)
-      call create_float_dataset(loc_id, name, H5T_IEEE_F32LE, space_id, dims, .true., dataset_id)
-      call h5dwrite_f(dataset_id, h5kind_to_type(sp, H5_REAL_KIND), c_loc(buffer(1)), ierr)
-      call h5dclose_f(dataset_id, ierr)
-      call h5sclose_f(space_id, ierr)
-      deallocate(buffer)
+      call write_series('node/' // trim(name), step, data, [int(size(data), HSIZE_T)], &
+         h5_single_precision)
 
    end subroutine write_node_field_1d
 
    !******************************************************************************!
 
-   subroutine write_node_field_2d(loc_id, name, data)
+   subroutine write_node_field_2d(step, name, data)
 
-      ! Write a per-node, per-group physics field, in single precision when that option is on.
+      ! Write one step of a per-node, per-group physics field (data is node x group),
+      ! in single precision when that option is on. Readers see shape (node, group, step).
 
-      use, intrinsic :: iso_c_binding, only: c_loc
-
-      integer(HID_T), intent(in) :: loc_id
+      integer, intent(in) :: step
       character(len = *), intent(in) :: name
       real(dp), dimension(:, :), intent(in) :: data
 
-      integer(HID_T) :: space_id, dataset_id
-      integer(HSIZE_T), dimension(2) :: dims
-      integer :: ierr
-      real(sp), dimension(:, :), allocatable, target :: buffer
-
       if (is_excluded_node_field(name)) return
-
-      if (.not. h5_single_precision) then
-         call write_real_2d(loc_id, name, data)
-         return
-      end if
-
-      allocate(buffer(size(data, 2), size(data, 1)))
-      buffer = to_single(transpose(data))
-      dims(1) = size(buffer, 1)
-      dims(2) = size(buffer, 2)
-      call h5screate_simple_f(2, dims, space_id, ierr)
-      call create_float_dataset(loc_id, name, H5T_IEEE_F32LE, space_id, dims, .true., dataset_id)
-      call h5dwrite_f(dataset_id, h5kind_to_type(sp, H5_REAL_KIND), c_loc(buffer(1, 1)), ierr)
-      call h5dclose_f(dataset_id, ierr)
-      call h5sclose_f(space_id, ierr)
-      deallocate(buffer)
+      call write_series('node/' // trim(name), step, reshape(transpose(data), [size(data)]), &
+         [int(size(data, 2), HSIZE_T), int(size(data, 1), HSIZE_T)], h5_single_precision)
 
    end subroutine write_node_field_2d
 
    !******************************************************************************!
 
-   subroutine write_node_state_1d(loc_id, name, data)
+   subroutine write_node_state_1d(step, name, data)
 
-      ! Write a per-node depletion state field (burnup, history) unless it is excluded.
-      ! Always double precision, so the state keeps full accuracy.
+      ! Write one step of a per-node depletion state field (burnup, history) unless it is
+      ! excluded. Always double precision, so the state keeps full accuracy.
 
-      integer(HID_T), intent(in) :: loc_id
+      integer, intent(in) :: step
       character(len = *), intent(in) :: name
       real(dp), dimension(:), intent(in) :: data
 
       if (is_excluded_node_field(name)) return
-      call write_real_1d(loc_id, name, data)
+      call write_series('node/' // trim(name), step, data, [int(size(data), HSIZE_T)], .false.)
 
    end subroutine write_node_state_1d
+
+   !******************************************************************************!
+
+   subroutine write_series(path, step, values, components, use_single)
+
+      ! Write step `step` (counted from 0) of the time-major series at `path`, creating it on
+      ! first use. `values` holds one step in the Fortran order of `components`.
+
+      use, intrinsic :: iso_c_binding, only: c_loc
+
+      character(len = *), intent(in) :: path
+      integer, intent(in) :: step
+      real(dp), dimension(:), intent(in) :: values
+      integer(HSIZE_T), dimension(:), intent(in) :: components
+      logical, intent(in) :: use_single
+
+      integer :: id, rank, ierr
+      integer(HSIZE_T), dimension(3) :: offset, count
+      integer(HID_T) :: file_space, memory_space
+      real(dp), dimension(:), allocatable, target :: buffer_dp
+      real(sp), dimension(:), allocatable, target :: buffer_sp
+
+      id = find_series(path)
+      if (id == 0) id = create_series(path, step, components, use_single)
+      rank = series_rank(id)
+
+      if (int(step, HSIZE_T) + 1 > series_extent(1, id)) then
+         series_extent(1, id) = int(step, HSIZE_T) + 1
+         call h5dset_extent_f(series_dset_id(id), series_extent(1:rank, id), ierr)
+      end if
+
+      offset = 0
+      offset(1) = int(step, HSIZE_T)
+      count(1) = 1
+      count(2:rank) = components
+      call h5dget_space_f(series_dset_id(id), file_space, ierr)
+      call h5sselect_hyperslab_f(file_space, H5S_SELECT_SET_F, offset(1:rank), count(1:rank), ierr)
+      call h5screate_simple_f(rank, count(1:rank), memory_space, ierr)
+
+      if (series_single(id)) then
+         allocate(buffer_sp(size(values)))
+         buffer_sp = to_single(values)
+         call h5dwrite_f(series_dset_id(id), h5kind_to_type(sp, H5_REAL_KIND), c_loc(buffer_sp(1)), &
+            ierr, mem_space_id = memory_space, file_space_id = file_space)
+      else
+         allocate(buffer_dp(size(values)))
+         buffer_dp = values
+         call h5dwrite_f(series_dset_id(id), h5kind_to_type(dp, H5_REAL_KIND), c_loc(buffer_dp(1)), &
+            ierr, mem_space_id = memory_space, file_space_id = file_space)
+      end if
+
+      call h5sclose_f(memory_space, ierr)
+      call h5sclose_f(file_space, ierr)
+
+   end subroutine write_series
+
+   !******************************************************************************!
+
+   integer function find_series(path)
+
+      character(len = *), intent(in) :: path
+
+      integer :: i
+
+      find_series = 0
+      do i = 1, n_series
+         if (trim(series_path(i)) == trim(path)) then
+            find_series = i
+            return
+         end if
+      end do
+
+   end function find_series
+
+   !******************************************************************************!
+
+   integer function create_series(path, step, components, use_single) result(id)
+
+      ! Create an extendable series dataset. Steps before `step` and steps never written
+      ! hold the fill value NaN.
+
+      use, intrinsic :: iso_c_binding, only: c_loc
+      use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+
+      character(len = *), intent(in) :: path
+      integer, intent(in) :: step
+      integer(HSIZE_T), dimension(:), intent(in) :: components
+      logical, intent(in) :: use_single
+
+      integer :: rank, ierr
+      integer(HSIZE_T), dimension(3) :: max_extent, chunk
+      integer(HID_T) :: space_id, dcpl_id, dapl_id, file_type
+      integer(SIZE_T) :: cache_bytes
+      real(dp), target :: fill_dp
+      real(sp), target :: fill_sp
+
+      if (n_series >= max_series) then
+         write(*, *) '  ERROR: TOO MANY HDF5 SERIES, INCREASE max_series IN mod_hdf5.f90'
+         stop
+      end if
+      n_series = n_series + 1
+      id = n_series
+      rank = 1 + size(components)
+
+      series_path(id) = path
+      series_rank(id) = rank
+      series_single(id) = use_single
+      series_extent(:, id) = 0
+      series_extent(1, id) = int(step, HSIZE_T) + 1
+      series_extent(2:rank, id) = components
+      max_extent(1) = H5S_UNLIMITED_F
+      max_extent(2:rank) = components
+      chunk(1) = int(h5_chunk_steps, HSIZE_T)
+      chunk(2:rank) = components
+
+      call h5screate_simple_f(rank, series_extent(1:rank, id), space_id, ierr, max_extent(1:rank))
+
+      call h5pcreate_f(H5P_DATASET_CREATE_F, dcpl_id, ierr)
+      call h5pset_chunk_f(dcpl_id, rank, chunk(1:rank), ierr)
+      if (use_single) then
+         file_type = H5T_IEEE_F32LE
+         fill_sp = ieee_value(fill_sp, ieee_quiet_nan)
+         call h5pset_fill_value_f(dcpl_id, h5kind_to_type(sp, H5_REAL_KIND), c_loc(fill_sp), ierr)
+      else
+         file_type = H5T_NATIVE_DOUBLE
+         fill_dp = ieee_value(fill_dp, ieee_quiet_nan)
+         call h5pset_fill_value_f(dcpl_id, h5kind_to_type(dp, H5_REAL_KIND), c_loc(fill_dp), ierr)
+      end if
+      ! Shuffle groups the same byte of consecutive steps together, which is what lets gzip
+      ! exploit the small change between steps. With one step per chunk it only helps single
+      ! precision; for double it enlarges the data.
+      if (product(chunk(1:rank)) >= min_compress_size .and. deflate_is_available()) then
+         if (use_single .or. h5_chunk_steps > 1) call h5pset_shuffle_f(dcpl_id, ierr)
+         call h5pset_deflate_f(dcpl_id, deflate_level, ierr)
+      end if
+
+      ! The cache must hold a whole chunk, otherwise every step would recompress it.
+      cache_bytes = int(product(chunk(1:rank)) * merge(4, 8, use_single), SIZE_T)
+      cache_bytes = max(cache_bytes + 1024_SIZE_T, 65536_SIZE_T)
+      call h5pcreate_f(H5P_DATASET_ACCESS_F, dapl_id, ierr)
+      call h5pset_chunk_cache_f(dapl_id, 521_SIZE_T, cache_bytes, 1.0, ierr)
+
+      call h5dcreate_f(h5_file_id, trim(path), file_type, space_id, series_dset_id(id), ierr, &
+         dcpl_id = dcpl_id, dapl_id = dapl_id)
+
+      call h5pclose_f(dapl_id, ierr)
+      call h5pclose_f(dcpl_id, ierr)
+      call h5sclose_f(space_id, ierr)
+
+   end function create_series
+
+   !******************************************************************************!
+
+   logical function deflate_is_available()
+
+      integer :: ierr
+
+      call h5zfilter_avail_f(H5Z_FILTER_DEFLATE_F, deflate_is_available, ierr)
+      if (ierr /= 0) deflate_is_available = .false.
+
+   end function deflate_is_available
 
    !******************************************************************************!
 
@@ -740,7 +926,7 @@ contains
 
       ! Create a floating-point dataset, gzip-compressed when it is large enough to benefit.
       ! Each dataset is written whole, so one chunk spans the full array.
-      ! The shuffle filter helps single precision but enlarges double precision, so it is opt-in.
+      ! For these single-step datasets shuffle helps single precision but enlarges double, so it is opt-in.
       ! Falls back to an uncompressed dataset if the HDF5 library lacks the deflate filter.
 
       integer(HID_T), intent(in) :: loc_id
@@ -751,19 +937,10 @@ contains
       logical, intent(in) :: use_shuffle
       integer(HID_T), intent(out) :: dataset_id
 
-      integer, parameter :: min_compress_size = 1000
-      integer, parameter :: deflate_level = 4
       integer(HID_T) :: dcpl_id
       integer :: ierr
-      logical :: deflate_available
 
-      deflate_available = .false.
-      if (product(dims) >= min_compress_size) then
-         call h5zfilter_avail_f(H5Z_FILTER_DEFLATE_F, deflate_available, ierr)
-         if (ierr /= 0) deflate_available = .false.
-      end if
-
-      if (deflate_available) then
+      if (product(dims) >= min_compress_size .and. deflate_is_available()) then
          call h5pcreate_f(H5P_DATASET_CREATE_F, dcpl_id, ierr)
          call h5pset_chunk_f(dcpl_id, size(dims), dims, ierr)
          if (use_shuffle) call h5pset_shuffle_f(dcpl_id, ierr)
