@@ -60,6 +60,10 @@ PWR Transient UO2/MOX Benchmark (with XS benchmark) - Part3
 4  0  1  0  8  0  3  0  0
 1
 
+! CRITICAL BORON SEARCH CARD (required for BCSEARCH; with %XTAB only the first-iteration boron)
+%CBCS
+0.0  ! Boron concentration of the first search iteration in ppm
+
 ! THERMAL-HYDRAULIC CARD
 %THER
 0.0001                              ! Percent power in %
