@@ -6,12 +6,12 @@ filename: cbcs
 
 # %CBCS Card
 
-When the calculation mode is `BCSEARCH`, either this card or `%XTAB` is mandatory, and `%BCON` card shall not present.
+When the calculation mode is `BCSEARCH`, this card is mandatory, also with `%XTAB` or `%DLIB`, and `%BCON` card shall not present.
 
 | `%CBCS` | Variable | Description | Remarks |
 | --- | --- | --- | --- |
-| LINE 1 | RBCON | Reference boron concentration in ppm from which the interpolation is done | Dummy if `%XTAB` card present |
-| LINE 2 | CISGTR(g) | Macroscopic Cross Section changes due to changes of boron concentration in ppm  | Repeat LINE 2 NG times. And again repeat this input segment NMAT times. **This line is not necessary if `%XTAB` card present** |
+| LINE 1 | RBCON | Reference boron concentration in ppm from which the interpolation is done. It is also the boron concentration of the first search iteration | With `%XTAB` or `%DLIB`, used only as the first-iteration boron concentration (0 starts the search from 0 ppm, then 500 ppm) |
+| LINE 2 | CISGTR(g) | Macroscopic Cross Section changes due to changes of boron concentration in ppm  | Repeat LINE 2 NG times. And again repeat this input segment NMAT times. **This line is not necessary if `%XTAB` or `%DLIB` card present** |
 |   | CSIGA(g) |
 |   | CNUF(g) |
 |   | CSIGF(g) |

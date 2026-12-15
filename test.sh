@@ -10,7 +10,7 @@ Usage:
 Environment overrides:
   KOMODO_BIN                     Path to komodo executable (default: build/komodo)
   BASELINE_STAGE0_ARTIFACT_DIR   Output directory (default: /tmp/komodo_stage0_XXXXXXXX)
-  BASELINE_STAGE0_CASES          Comma-separated subset (IAEA3Ds,A1t_coarse,A1,A2,adjoint,BIBLIS,PNM), default all
+  BASELINE_STAGE0_CASES          Comma-separated subset (IAEA3Ds,A1t_coarse,A1,A2,adjoint,BIBLIS,PNM,depletion_short), default all
 
   BASELINE_STAGE0_EXPECT_IAEA3DS_KEFF
   BASELINE_STAGE0_EXPECT_A1_BORON
@@ -33,12 +33,21 @@ Environment overrides:
   BASELINE_STAGE0_EXPECT_ADJOINT_KEFF
   BASELINE_STAGE0_EXPECT_BIBLIS_KEFF
   BASELINE_STAGE0_EXPECT_PNM_KEFF
+  BASELINE_STAGE0_EXPECT_DEPL_FIRST_BORON
+  BASELINE_STAGE0_EXPECT_DEPL_FIRST_AVG_BU
+  BASELINE_STAGE0_EXPECT_DEPL_FINAL_STEP
+  BASELINE_STAGE0_EXPECT_DEPL_FINAL_DAYS
+  BASELINE_STAGE0_EXPECT_DEPL_FINAL_BORON
+  BASELINE_STAGE0_EXPECT_DEPL_FINAL_AVG_BU
+  BASELINE_STAGE0_EXPECT_DEPL_FINAL_MAX_BU
 
   BASELINE_STAGE0_TOL_KEFF
   BASELINE_STAGE0_TOL_SEARCH_KEFF  (final keff of the A1 and A2 critical boron searches)
   BASELINE_STAGE0_TOL_BORON
   BASELINE_STAGE0_TOL_REACTIVITY
   BASELINE_STAGE0_TOL_REL_POWER
+  BASELINE_STAGE0_TOL_DEPL_BORON   (boron of the last depletion interval)
+  BASELINE_STAGE0_TOL_BURNUP       (core-average and maximum burnup, MWd/kgHM)
 EOF
 }
 
@@ -59,7 +68,7 @@ fi
 
 RUN_DIR="${ARTIFACT_DIR}/run"
 METRICS_FILE="${ARTIFACT_DIR}/metrics.tsv"
-CASES="${BASELINE_STAGE0_CASES:-IAEA3Ds,A1t_coarse,A1,A2,adjoint,BIBLIS,PNM}"
+CASES="${BASELINE_STAGE0_CASES:-IAEA3Ds,A1t_coarse,A1,A2,adjoint,BIBLIS,PNM,depletion_short}"
 
 expect_iaea3ds_keff="${BASELINE_STAGE0_EXPECT_IAEA3DS_KEFF:-1.029082}"
 expect_a1_boron="${BASELINE_STAGE0_EXPECT_A1_BORON:-560.53}"
@@ -82,6 +91,13 @@ expect_a2_keff="${BASELINE_STAGE0_EXPECT_A2_KEFF:-1.00000}"
 expect_adjoint_keff="${BASELINE_STAGE0_EXPECT_ADJOINT_KEFF:-1.029090}"
 expect_biblis_keff="${BASELINE_STAGE0_EXPECT_BIBLIS_KEFF:-1.025119}"
 expect_pnm_keff="${BASELINE_STAGE0_EXPECT_PNM_KEFF:-1.029604}"
+expect_depl_first_boron="${BASELINE_STAGE0_EXPECT_DEPL_FIRST_BORON:-376.435}"
+expect_depl_first_avg_bu="${BASELINE_STAGE0_EXPECT_DEPL_FIRST_AVG_BU:-9.9230}"
+expect_depl_final_step="${BASELINE_STAGE0_EXPECT_DEPL_FINAL_STEP:-3}"
+expect_depl_final_days="${BASELINE_STAGE0_EXPECT_DEPL_FINAL_DAYS:-32.000}"
+expect_depl_final_boron="${BASELINE_STAGE0_EXPECT_DEPL_FINAL_BORON:-219.932}"
+expect_depl_final_avg_bu="${BASELINE_STAGE0_EXPECT_DEPL_FINAL_AVG_BU:-10.9245}"
+expect_depl_final_max_bu="${BASELINE_STAGE0_EXPECT_DEPL_FINAL_MAX_BU:-22.8736}"
 
 tol_keff="${BASELINE_STAGE0_TOL_KEFF:-5e-6}"
 # Critical boron searches stop at |keff - 1| < 1e-5 and print keff with 5 decimals, so their
@@ -90,6 +106,10 @@ tol_search_keff="${BASELINE_STAGE0_TOL_SEARCH_KEFF:-1.5e-5}"
 tol_boron="${BASELINE_STAGE0_TOL_BORON:-0.10}"
 tol_reactivity="${BASELINE_STAGE0_TOL_REACTIVITY:-5e-4}"
 tol_rel_power="${BASELINE_STAGE0_TOL_REL_POWER:-1e-2}"
+# Each depletion interval starts with a critical boron search, so search round-off carries
+# through the burnup history; these are looser than the single-search tolerances.
+tol_depl_boron="${BASELINE_STAGE0_TOL_DEPL_BORON:-0.5}"
+tol_burnup="${BASELINE_STAGE0_TOL_BURNUP:-1e-3}"
 
 run_stage0() {
   mkdir -p "${RUN_DIR}"
@@ -133,6 +153,17 @@ run_stage0() {
     "${KOMODO_BIN}" "${RUN_DIR}/PNM" > "${RUN_DIR}/PNM.stdout" 2>&1
   fi
 
+  # Short APR1400 cycle 2: %REFU shuffles the committed end-of-cycle-1 core (CYCLE1.cyl),
+  # %DEPL runs three intervals and %CYCL writes a new cycle file. Paths are made absolute.
+  if [[ "${CASES}" == *"depletion_short"* ]]; then
+    rm -f "${RUN_DIR}/depletion_short.cyl"
+    sed -e "s#^apr1400\.dlib#${ROOT_DIR}/smpl/depletion/apr1400.dlib#" \
+        -e "s#^CYCLE1\.cyl#${ROOT_DIR}/smpl/depletion/CYCLE1.cyl#" \
+        -e "s#^depletion_short\.cyl#${RUN_DIR}/depletion_short.cyl#" \
+      "${ROOT_DIR}/smpl/depletion/depletion_short" > "${RUN_DIR}/depletion_short"
+    "${KOMODO_BIN}" "${RUN_DIR}/depletion_short" > "${RUN_DIR}/depletion_short.stdout" 2>&1
+  fi
+
   parse_metrics
 }
 
@@ -144,6 +175,8 @@ parse_metrics() {
   local adjoint_out="${RUN_DIR}/adjoint.out"
   local biblis_out="${RUN_DIR}/BIBLIS.out"
   local pnm_out="${RUN_DIR}/PNM.out"
+  local depl_out="${RUN_DIR}/depletion_short.out"
+  local depl_cyl="${RUN_DIR}/depletion_short.cyl"
 
   {
     echo -e "metric\tvalue"
@@ -223,6 +256,31 @@ parse_metrics() {
     if [[ -f "${pnm_out}" ]]; then
       echo -e "pnm_keff\t$(awk '/MULTIPLICATION EFFECTIVE \(K-EFF\)/{print $NF}' "${pnm_out}" | tail -1)"
     fi
+
+    if [[ -f "${depl_out}" ]]; then
+      local depl_first_row depl_last_row
+      depl_first_row="$(awk '
+        /^Step +Elapsed\(d\)/{flag=1;next}
+        flag && $1 ~ /^[0-9]+$/ {print; exit}
+      ' "${depl_out}")"
+      depl_last_row="$(awk '
+        /^Step +Elapsed\(d\)/{flag=1;next}
+        flag && $1 ~ /^[0-9]+$/ {line=$0;next}
+        flag {flag=0}
+        END{print line}
+      ' "${depl_out}")"
+      # Burnup is reported after each interval, so the first row's average burnup includes
+      # the burnup %REFU loaded from CYCLE1.cyl; a fresh core would be near 0.03 MWd/kgHM.
+      echo -e "depl_first_boron\t$(awk '{print $5}' <<<"${depl_first_row}")"
+      echo -e "depl_first_avg_bu\t$(awk '{print $6}' <<<"${depl_first_row}")"
+      echo -e "depl_final_step\t$(awk '{print $1}' <<<"${depl_last_row}")"
+      echo -e "depl_final_days\t$(awk '{print $2}' <<<"${depl_last_row}")"
+      echo -e "depl_final_boron\t$(awk '{print $5}' <<<"${depl_last_row}")"
+      echo -e "depl_final_avg_bu\t$(awk '{print $6}' <<<"${depl_last_row}")"
+      echo -e "depl_final_max_bu\t$(awk '{print $7}' <<<"${depl_last_row}")"
+      echo -e "depl_cycle_header\t$(head -1 "${depl_cyl}" 2>/dev/null | awk '{print $1}')"
+      echo -e "depl_cycle_dimensions\t$(awk '/^DIMENSIONS/{$1=$1; print; exit}' "${depl_cyl}" 2>/dev/null)"
+    fi
   } > "${METRICS_FILE}"
 
   cat <<EOF
@@ -271,6 +329,9 @@ check_stage0() {
   local a1t_coarse_outlet_mod_temp a1t_coarse_avg_mod_dens a1t_coarse_outlet_mod_dens
   local a2_boron a2_keff
   local adjoint_keff biblis_keff pnm_keff
+  local depl_first_boron depl_first_avg_bu
+  local depl_final_step depl_final_days depl_final_boron depl_final_avg_bu depl_final_max_bu
+  local depl_cycle_header depl_cycle_dimensions expect_depl_cycle_dimensions
 
   iaea3ds_keff="$(get_metric iaea3ds_keff)"
   a1_boron="$(get_metric a1_final_boron)"
@@ -293,6 +354,16 @@ check_stage0() {
   adjoint_keff="$(get_metric adjoint_keff)"
   biblis_keff="$(get_metric biblis_keff)"
   pnm_keff="$(get_metric pnm_keff)"
+  depl_first_boron="$(get_metric depl_first_boron)"
+  depl_first_avg_bu="$(get_metric depl_first_avg_bu)"
+  depl_final_step="$(get_metric depl_final_step)"
+  depl_final_days="$(get_metric depl_final_days)"
+  depl_final_boron="$(get_metric depl_final_boron)"
+  depl_final_avg_bu="$(get_metric depl_final_avg_bu)"
+  depl_final_max_bu="$(get_metric depl_final_max_bu)"
+  depl_cycle_header="$(get_metric depl_cycle_header)"
+  depl_cycle_dimensions="$(get_metric depl_cycle_dimensions)"
+  expect_depl_cycle_dimensions="$(awk '/^DIMENSIONS/{$1=$1; print; exit}' "${ROOT_DIR}/smpl/depletion/CYCLE1.cyl")"
 
   assert_close "IAEA3Ds keff" "${iaea3ds_keff}" "${expect_iaea3ds_keff}" "${tol_keff}"
   assert_close "A1 final boron" "${a1_boron}" "${expect_a1_boron}" "${tol_boron}"
@@ -318,6 +389,16 @@ check_stage0() {
   assert_close "Adjoint keff" "${adjoint_keff}" "${expect_adjoint_keff}" "${tol_keff}"
   assert_close "BIBLIS keff" "${biblis_keff}" "${expect_biblis_keff}" "${tol_keff}"
   assert_close "PNM keff" "${pnm_keff}" "${expect_pnm_keff}" "${tol_keff}"
+
+  assert_close "Depletion first boron" "${depl_first_boron}" "${expect_depl_first_boron}" "${tol_depl_boron}"
+  assert_close "Depletion first average burnup (after %REFU)" "${depl_first_avg_bu}" "${expect_depl_first_avg_bu}" "${tol_burnup}"
+  assert_equal "Depletion final step" "${depl_final_step}" "${expect_depl_final_step}"
+  assert_close "Depletion final elapsed days" "${depl_final_days}" "${expect_depl_final_days}" "1e-9"
+  assert_close "Depletion final boron" "${depl_final_boron}" "${expect_depl_final_boron}" "${tol_depl_boron}"
+  assert_close "Depletion final average burnup" "${depl_final_avg_bu}" "${expect_depl_final_avg_bu}" "${tol_burnup}"
+  assert_close "Depletion final max burnup" "${depl_final_max_bu}" "${expect_depl_final_max_bu}" "${tol_burnup}"
+  assert_equal "Depletion %CYCL file header" "${depl_cycle_header}" "KOMODO_CYCLE"
+  assert_equal "Depletion %CYCL file dimensions" "${depl_cycle_dimensions}" "${expect_depl_cycle_dimensions}"
 
   echo "Stage 0 baseline check: PASS"
 }

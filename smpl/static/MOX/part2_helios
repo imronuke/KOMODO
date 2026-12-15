@@ -67,6 +67,10 @@ smpl/xsec/HELIOS/2G_XSEC_refl  1  !MAT  18: REFLECTOR
 ! Boundary conditions (east), (west), (north), (south), (bottom), (top)
 0 2 0 2 0 0
 
+! CRITICAL BORON SEARCH CARD (required for BCSEARCH; with %XTAB only the first-iteration boron)
+%CBCS
+0.0  ! Boron concentration of the first search iteration in ppm
+
 ! THERMAL-HYDRAULIC CARD
 %THER
 100.                                ! Percent power in %
