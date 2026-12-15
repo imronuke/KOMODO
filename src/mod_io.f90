@@ -3569,9 +3569,9 @@ module io
       !    To print detailed output
       !
 
-      use sdata, only: nx, ny, nxx, nyy, nzz, zdel, &
+      use sdata, only: nx, ny, nxx, nyy, nzz, &
       nnod, ix, iy, iz, &
-      ftem, mtem, cden, tfm, pow, ppow, vdel
+      ftem, mtem, cden, tfm, pow, ppow
 
       implicit none
 
@@ -5291,12 +5291,11 @@ module io
       !
 
       use sdata, only: nxx, nyy, nzz, cell, xyz, nver, &
-      zdel, xdel, ydel, nnod, ystag, xstag
+      zdel, xdel, ydel, nnod, ystag
 
       implicit none
 
       integer :: i, j, k, n
-      integer, allocatable :: uvw(:, :, :)
       real(dp) :: x, y, z
 
       nver = nnod * 8

@@ -195,7 +195,6 @@ module trans
       real(dp) :: tpow1
       integer :: n, i, j, imax, step
       real(dp) :: tf, tm, mtf, mtm
-      character(len = 20) :: steady_name
 
       ! Allocate precusor density
       allocate (c0(nnod, nf))

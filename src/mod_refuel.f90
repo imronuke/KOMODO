@@ -126,7 +126,7 @@ contains
       integer, dimension(:, :), allocatable :: transferred_count
       logical, dimension(:, :), allocatable :: has_fuel
       logical, dimension(:), allocatable :: seen_node, seen_destination
-      integer :: node, i, j, axial, global_x, global_y
+      integer :: node, i, j, global_x, global_y
       integer :: source_x, source_y, destination_x, destination_y, new_node
       integer :: asm_i, asm_j, record_local_x, record_local_y, record_axial
       integer :: reused_count, fresh_count

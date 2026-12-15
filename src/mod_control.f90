@@ -250,7 +250,6 @@ module control
       real(dp) :: bc1, bc2    ! Boron Concentration
       real(dp) :: ke1, ke2
       integer :: n
-      character(len = 20) :: steady_name
 
       call print_head()
 

@@ -94,9 +94,9 @@ contains
       logical, optional, intent(in) :: single_precision
       character(len = *), dimension(:), optional, intent(in) :: excluded_fields
 
+#ifdef HDF5_OUTPUT
       integer :: i, id
 
-#ifdef HDF5_OUTPUT
       h5_file_name = trim(file_name)
       h5_input_name = trim(input_name)
       h5_has_thermal = has_thermal
@@ -149,7 +149,7 @@ contains
 
 #ifdef HDF5_OUTPUT
       use sdata, only: ng, nnod, mode, ke, bcon, bpos, pos0, ssize, ctbeta, &
-         f0, siga, sigf, nuf, vdel, pow, ppow, ftem, tfm, mtem, cden, nt
+         f0, nuf, vdel, pow, ppow, ftem, tfm, mtem, cden, nt
 #endif
 
       integer, intent(in) :: step
@@ -167,12 +167,10 @@ contains
       real(dp) :: current_power
       real(dp) :: raw_power
       real(dp) :: boron
-      real(dp), dimension(1) :: scalar
       real(dp), dimension(:), allocatable :: relative_power
       real(dp), dimension(:), allocatable :: power_density
       real(dp), dimension(:), allocatable :: rod_position_cm
       real(dp), dimension(:), allocatable :: centerline
-      real(dp), dimension(:), allocatable :: fuel_surface
       real(dp), dimension(:), allocatable :: clad_surface
       real(dp), dimension(:, :), allocatable :: flux
       real(dp), dimension(:, :), allocatable :: reaction_rate
