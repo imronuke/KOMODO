@@ -823,7 +823,16 @@ contains
 
       integer, intent(in) :: composition_id
 
-      find_material = findloc(library_materials%composition_id, composition_id, 1)
+      integer :: i
+
+      ! A plain loop instead of findloc, which needs gfortran 9 or newer
+      find_material = 0
+      do i = 1, size(library_materials)
+         if (library_materials(i)%composition_id == composition_id) then
+            find_material = i
+            return
+         end if
+      end do
 
    end function find_material
 
