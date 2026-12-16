@@ -883,7 +883,7 @@ contains
 
       use sdata, only: lamb, c0, ibeta, chi, mat, velo, &
          fst, ft, nf, m, omeg, ng, nnod, dfis, nuf, &
-         bth, sth, s0, tbeta, sigrp, l
+         bth, sth, s0, tbeta, sigrp, l, dsrc
       use io, only: bxtab
 
       ! Purpose:
@@ -920,6 +920,7 @@ contains
                dtp = dtp + m(mat(n))%lamb(i) * c0(n, i)
             end do
 
+            dsrc(n) = dt      ! Nodal update needs it separated from the other terms
             do g = 1, ng
                pthet = -l(n, g) - sigrp(n, g) * ft(n, g) + s0(n, g) &
                   + (1._dp - tbeta(mat(n))) * chi(mat(n), g) * fst(n) &
@@ -945,6 +946,7 @@ contains
                dtp = dtp + lamb(i) * c0(n, i)
             end do
 
+            dsrc(n) = dt      ! Nodal update needs it separated from the other terms
             do g = 1, ng
                pthet = -l(n, g) - sigrp(n, g) * ft(n, g) + s0(n, g) &
                   + (1._dp - tbeta(mat(n))) * chi(mat(n), g) * fst(n) &

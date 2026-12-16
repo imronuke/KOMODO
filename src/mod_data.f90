@@ -153,6 +153,8 @@ real(dp), dimension(:,:), allocatable :: omeg          ! Exponential transformat
 real(dp), dimension(:,:), allocatable :: sigrp         ! Initial removal cross sections before added by parameters required for transient
 real(dp), dimension(:,:), allocatable :: L             ! Total leakages for node n and group g
 real(dp), dimension(:), allocatable :: dfis
+real(dp), dimension(:), allocatable :: dsrc            ! Delayed neutron source from precursors at the start of the time step
+real(dp) :: knorm = 1._dp                              ! Initial keff that divides nu*fission xsec in transient, so that it starts exactly critical
 logical :: tranw = .false.                             ! To activate unconverged  outer iteration warning
 
 ! Thermal-hydraulics parameters

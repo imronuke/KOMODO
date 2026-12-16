@@ -25,7 +25,7 @@ module nodal
 
       implicit none
 
-      integer, intent(in) :: cal_mode  !Calc. mode -> 0=adjoint, 1=forward
+      integer, intent(in) :: cal_mode  !Calc. mode -> 0=adjoint, 1=forward, 2=transient
 
       integer :: n, p
       integer :: i, j, k
@@ -176,7 +176,7 @@ module nodal
 
       implicit none
 
-      integer, intent(in) :: cal_mode  !Calc. mode -> 0=adjoint, 1=forward
+      integer, intent(in) :: cal_mode  !Calc. mode -> 0=adjoint, 1=forward, 2=transient
 
       integer :: n, p
       integer :: i, j, k
@@ -1085,7 +1085,7 @@ module nodal
 
    subroutine get_source ()
 
-      use sdata, only: nnod, ng, exsrc
+      use sdata, only: nnod, ng
 
       ! Purpose:
       ! To update get source for the nodal update
@@ -1093,6 +1093,8 @@ module nodal
       implicit none
 
       real(dp) :: l1, l2, l3
+      real(dp), dimension(ng) :: sigre, srest
+      real(dp) :: fmult
       integer :: g, n
       logical :: first = .true.
 
@@ -1105,19 +1107,74 @@ module nodal
          do n = 1, nnod
             call lxyz(n, g, l1, l2, l3)
 
-            if (cmode == 2) then
-               sx(n, g) = l2 + l3 - exsrc(n, g)
-               sy(n, g) = l1 + l3 - exsrc(n, g)
-               sz(n, g) = l1 + l2 - exsrc(n, g)
-            else
-               sx(n, g) = l2 + l3
-               sy(n, g) = l1 + l3
-               sz(n, g) = l1 + l2
-            end if
+            sx(n, g) = l2 + l3
+            sy(n, g) = l1 + l3
+            sz(n, g) = l1 + l2
          end do
       end do
 
+      ! Transient source that get_b can not include in the cross sections (normally zero)
+      if (cmode == 2) then
+         do n = 1, nnod
+            call get_transient_terms(n, sigre, fmult, srest)
+            sx(n, :) = sx(n, :) - srest
+            sy(n, :) = sy(n, :) - srest
+            sz(n, :) = sz(n, :) - srest
+         end do
+      end if
+
    end subroutine get_source
+
+   !******************************************************************************!
+
+   subroutine get_transient_terms(n, sigre, fmult, srest)
+
+      use sdata, only: ng, mat, chi, nuf, sigr, f0, exsrc, dsrc, tbeta, dfis
+
+      ! Purpose:
+      ! To write the transient terms of node n as part of the static nodal operator.
+      ! In the transient fixed source problem the time derivative and the delayed neutrons
+      ! appear as a source (exsrc) whose node average is known, but its shape inside the node is
+      ! not. Here it follows the shape of the flux and of the fission source of the same
+      ! node: the delayed source becomes a multiplier of nu*fission and the rest a correction of
+      ! the removal cross section. The node balance does not change, and for an unperturbed
+      ! reactor the operator reduces exactly to the static one for any time step size.
+      ! Treating exsrc as a transverse leakage instead (quadratic fit through the averages of the
+      ! neighboring nodes) gives different coupling coefficients than the static calculation,
+      ! with an error from the time derivative that grows as the time step gets smaller.
+
+      implicit none
+
+      integer, intent(in) :: n
+      real(dp), dimension(:), intent(out) :: sigre    ! Effective removal cross section
+      real(dp), intent(out) :: fmult                  ! Effective fission source multiplier
+      real(dp), dimension(:), intent(out) :: srest    ! Source that can not be made proportional to flux
+
+      integer :: g
+      real(dp) :: fs, stime
+
+      fs = 0._dp
+      do g = 1, ng
+         fs = fs + nuf(n, g) * f0(n, g)
+      end do
+
+      fmult = 1._dp - tbeta(mat(n)) + dfis(n)
+      if (fs > 0._dp) fmult = fmult + dsrc(n) / fs
+
+      do g = 1, ng
+         srest(g) = 0._dp
+         if (fs <= 0._dp) srest(g) = chi(mat(n), g) * dsrc(n)
+
+         stime = exsrc(n, g) - chi(mat(n), g) * dsrc(n)
+         if (f0(n, g) > 0._dp) then
+            sigre(g) = sigr(n, g) - stime / f0(n, g)
+         else
+            sigre(g) = sigr(n, g)
+            srest(g) = srest(g) + stime
+         end if
+      end do
+
+   end subroutine get_transient_terms
 
    !******************************************************************************!
 
@@ -1441,13 +1498,15 @@ module nodal
 
 
       use sdata, only: ng, xdel, ydel, zdel, ix, iy, iz, ke, &
-      sigr, d, chi, mat, nuf, sigs, ke, tbeta, dfis
+      sigr, d, chi, mat, nuf, sigs, ke
       implicit none
 
       integer, intent(in) :: u, n      ! direction and node number
       real(dp), dimension(ng, ng) :: b        ! Buckling B2
 
       real(dp) :: dum, dn
+      real(dp), dimension(ng) :: sigre, srest
+      real(dp) :: fmult
       integer :: g, h
 
       if (u == 1) then
@@ -1470,14 +1529,13 @@ module nodal
             end do
          end do
       else if (cmode == 2) then
+         call get_transient_terms(n, sigre, fmult, srest)
          do g = 1, ng
             do h = 1, ng
                if (g == h) then
-                  dum = sigr(n, g) - (1._dp - tbeta(mat(n)) + dfis(n)) &
-                  * chi(mat(n), g) * chi(mat(n), g) * nuf(n, h)
+                  dum = sigre(g) - fmult * chi(mat(n), g) * nuf(n, h)
                else
-                  dum = -sigs(n, h, g) - (1._dp - tbeta(mat(n)) + dfis(n)) &
-                  * chi(mat(n), g) * nuf(n, h)
+                  dum = -sigs(n, h, g) - fmult * chi(mat(n), g) * nuf(n, h)
                end if
                b(g, h) = 0.25_dp * dn**2 / d(n, g) * dum
             end do
@@ -1501,7 +1559,7 @@ module nodal
 
    subroutine get_abefgh (n, u, aa, bb, ee, ff, gg, hh)
 
-      use sdata, only: ng, xdel, ydel, zdel, ix, iy, iz, d, sigr
+      use sdata, only: ng, xdel, ydel, zdel, ix, iy, iz, d, sigr, sigrp
 
       ! Purpose:
       ! To calaculate A,B,E,F,G,H paramters used to calculate matrix elements for
@@ -1512,7 +1570,7 @@ module nodal
       integer, intent(in) :: u, n
       real(dp), dimension(:), intent(out) :: aa, bb, ee, ff, gg, hh
 
-      real(dp) :: dn, alp, alp2
+      real(dp) :: dn, alp, alp2, sr
       real(dp) :: m1s, m0c, m2c
       integer :: g
 
@@ -1526,7 +1584,14 @@ module nodal
 
       do g = 1, ng
          !Calculate alpha and othe paramters to calculate A,B,E,F,G,H
-         alp = 0.5_dp * sqrt(sigr(n, g) / d(n, g)) * dn
+         ! alp sets the shape of the hyperbolic basis functions, so in transient it is taken
+         ! from the removal xsec without time dependent terms, same as in static calculation
+         if (cmode == 2) then
+            sr = sigrp(n, g)
+         else
+            sr = sigr(n, g)
+         end if
+         alp = 0.5_dp * sqrt(sr / d(n, g)) * dn
          alp2 = alp**2
          m0c = sinh(alp) / alp
          m1s = 3._dp * (cosh(alp) / alp - sinh(alp) / alp2)

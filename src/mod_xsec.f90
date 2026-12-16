@@ -28,7 +28,7 @@ module xsec
       !
 
       use sdata, only : nnod, mat, sigtr, siga, nuf, sigf, sigs, dc, &
-      get_time, xs_time
+      knorm, get_time, xs_time
 
 
       real(dp), intent(in) :: xbcon  ! Provided Boron Concentration
@@ -59,6 +59,8 @@ module xsec
          end do
          if (bcrod == 1) call crod_tab_updt(xbpos)
       end if
+
+      if (knorm /= 1._dp) nuf = nuf / knorm   ! Transient only, see normalize_keff
 
       call dsigr_updt()
       call check_xs()

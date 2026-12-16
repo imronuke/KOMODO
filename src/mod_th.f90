@@ -573,7 +573,7 @@ module th
          end if
 
          hs = geths(cden(n), pr, kv, tcon)                                               ! Calculate heat transfer coef
-         pdens = 100._dp * xpline(n) / (pi * rf**2)                ! Fuel pin Power Density (W/m3)
+         pdens = (1._dp - cf) * 100._dp * xpline(n) / (pi * rf**2) ! Fuel pin Power Density (W/m3)
 
          ! Calculate tridiagonal matrix: a, b, c and source: d
          ! For nt=1 [FUEL CENTERLINE]

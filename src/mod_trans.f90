@@ -24,7 +24,7 @@ module trans
       use sdata, only: ng, nnod, sigr, nf, nmat, ttot, tdiv, tstep1, tstep2, ke, &
       bcon, ftem, mtem, cden, bpos, nb, &
       ibeta, f0, ft, c0, tbeta, omeg, ctbeta, l, npow
-      use io, only: ounit, bextr, scr, bvtk, print_vtk
+      use io, only: ounit, bextr, bxtab, scr, bvtk, print_vtk
       use hdf5_output, only: hdf5_is_active, hdf5_write_step
       use xsec, only: xs_updt
       use cmfd, only: outer_tr, outer, outer_ad
@@ -59,7 +59,7 @@ module trans
       end if
 
       ! If K-EFF NOT EQUAL TO 1.0
-      if (abs(ke - 1._dp) > 1.e-5_dp) call kne1
+      if (abs(ke - 1._dp) > 1.e-5_dp .and. bxtab == 0) call kne1
 
       ! Calculate Adjoint flux
       ! NOTE: This adjoint flux is approximation where
@@ -77,6 +77,9 @@ module trans
          write(*, *)
          write(*, *) ' re-calculate steady state condition ... done'
       end if
+
+      ! Remove the remaining deviation of keff from one
+      call normalize_keff()
 
       ! Calculate Initial precursor density
       call ipden()
@@ -236,6 +239,9 @@ module trans
          write(*, *) ' re-calculate steady state condition ... done'
       end if
 
+      ! Remove the remaining deviation of keff from one
+      call normalize_keff()
+
       ! Calculate power
       call powtot(f0, tpow1)
 
@@ -356,7 +362,7 @@ module trans
       use sdata, only: ng, nnod, sigr, bcon, ftem, mtem, cden, &
       fbpos, bpos, tmove, bspeed, mdir, nb, velo, npow, &
       f0, ft, fst, fs0, omeg, tranw, ix, iy, iz, pow, &
-      tfm, zdel, ppow, node_nf, m, mat, dfis, ctbeta, sth, sigrp
+      tfm, zdel, ppow, node_nf, m, mat, dfis, dsrc, ctbeta, sth, sigrp
       use io, only: ounit, bxtab, bvtk, print_vtk
       use hdf5_output, only: hdf5_is_active, hdf5_write_step
       use xsec, only: xs_updt
@@ -383,7 +389,7 @@ module trans
 
       if (first) then
          allocate(ft(nnod, ng), fst(nnod))
-         allocate(dfis(nnod))
+         allocate(dfis(nnod), dsrc(nnod))
          allocate(sigrp(nnod, ng))
          first = .false.
       end if
@@ -542,6 +548,41 @@ module trans
 
 
    end subroutine kne1
+
+   !******************************************************************************!
+
+   subroutine normalize_keff()
+
+      !
+      ! Purpose:
+      !    To make the initial state exactly critical by dividing nu*fission with keff.
+      !    The steady state flux also solves the scaled problem, so no further iteration is
+      !    necessary. Without this, keff /= 1 (up to 1 pcm after kne1, or any value for %XTAB)
+      !    acts as a reactivity insertion at the first time step.
+      !
+
+      use sdata, only: ke, knorm, nuf, fs0
+      use io, only: ounit, scr, bxtab
+
+      implicit none
+
+      if (bxtab == 1 .and. abs(ke - 1._dp) > 1.e-5_dp) then
+         write(ounit, *)
+         write(ounit, '(A46,F9.6)') '  INITIAL MULTIPLICATION EFFECTIVE (K-EFF) = ', ke
+         write(ounit, *) '  WARNING: THE STEADY STATE K-EFF IS NOT EQUAL TO 1.0'
+         write(ounit, *) '  AND NOW IT IS FORCED TO 1.0 BY MODIFYING THE nu*sigf CROSS SECTIONS '
+         if (scr) then
+            write(*, *)
+            write(*, *) ' steady state k-eff not equal to one, force it to one ... done'
+         end if
+      end if
+
+      knorm = knorm * ke
+      nuf = nuf / ke
+      fs0 = fs0 / ke
+      ke = 1._dp
+
+   end subroutine normalize_keff
 
 
    !******************************************************************************!
