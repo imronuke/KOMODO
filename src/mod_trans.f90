@@ -21,9 +21,9 @@ module trans
       !    To perform rod ejection simulation
       !
 
-      use sdata, only: ng, nnod, sigr, nf, nmat, ttot, tdiv, tstep1, tstep2, ke, &
+      use sdata, only: ng, nnod, sigr, nf, ttot, tdiv, tstep1, tstep2, ke, &
       bcon, ftem, mtem, cden, bpos, nb, &
-      ibeta, f0, ft, c0, tbeta, omeg, ctbeta, l, npow
+      f0, ft, c0, omeg, ctbeta, l, npow
       use io, only: ounit, bextr, bxtab, scr, bvtk, print_vtk
       use hdf5_output, only: hdf5_is_active, hdf5_write_step
       use xsec, only: xs_updt
@@ -37,7 +37,7 @@ module trans
       real(dp) :: rho
       real(dp) :: t1, t2
       real(dp) :: tpow1
-      integer :: n, i, j, imax, step
+      integer :: n, i, imax, step
 
       ! Allocate precusor density
       allocate (c0(nnod, nf))
@@ -88,13 +88,7 @@ module trans
       call powtot(f0, tpow1)
 
       ! Total beta
-      tbeta = 0.
-      do n = 1, nmat
-         do j = 1, nf
-            tbeta(n) = tbeta(n) + ibeta(j)
-         end do
-         ctbeta = tbeta(1)
-      end do
+      call set_beta(af)
 
       ! Calculate reactivity
       call reactivity(af, sigr, rho)
@@ -111,7 +105,7 @@ module trans
       write(*, *)
       write(*, *) " Step  Time(s)  React.($)   Rel. Power   CR Bank Pos. (1-end)"
       write(*, *) "--------------------------------------------------------------"
-      write(*, '(I4, F10.3, F10.4, ES15.4, 12F9.2)') 0, 0. , rho, &
+      write(*, '(I4, F10.3, F10.4, ES15.4, 12F9.2)') 0, 0. , rho / ctbeta, &
       1.0, (bpos(n), n = 1, nb)
 
       ! Terminal output
@@ -121,7 +115,7 @@ module trans
       write(ounit, *)
       write(ounit, *) " Step  Time(s)  React.($)   Rel. Power"
       write(ounit, *) "-------------------------------------------"
-      write(ounit, '(I4, F10.3, F10.4, ES15.4)') 0, 0. , rho, 1.0
+      write(ounit, '(I4, F10.3, F10.4, ES15.4)') 0, 0. , rho / ctbeta, 1.0
 
       ! Start transient calculation
       step = 0
@@ -180,8 +174,8 @@ module trans
       !
 
       use sdata, only: ng, nnod, sigr, nf, ttot, tdiv, tstep1, tstep2, ke, &
-      tfm, ppow, m, ftem, mtem, bpos, nb, ibeta, &
-      f0, ft, c0, tbeta, omeg, npow, ctbeta, nmat, l, th_niter
+      tfm, ppow, ftem, mtem, bpos, nb, &
+      f0, ft, c0, omeg, npow, ctbeta, l, th_niter
       use io, only: ounit, bextr, bxtab, scr, bvtk, print_vtk
       use hdf5_output, only: hdf5_is_active, hdf5_write_step
       use xsec, only: xs_updt
@@ -196,7 +190,7 @@ module trans
       real(dp) :: rho
       real(dp) :: t1, t2
       real(dp) :: tpow1
-      integer :: n, i, j, imax, step
+      integer :: n, i, imax, step
       real(dp) :: tf, tm, mtf, mtm
 
       ! Allocate precusor density
@@ -249,25 +243,7 @@ module trans
       call ipden()
 
       ! Total beta
-      if (bxtab == 0) then
-         tbeta = 0.
-         do n = 1, nmat
-            do j = 1, nf
-               tbeta(n) = tbeta(n) + ibeta(j)
-            end do
-         end do
-         ctbeta = tbeta(1)
-      else
-         tbeta = 0.
-         do n = 1, nmat
-            do j = 1, nf
-               tbeta(n) = tbeta(n) + m(n)%ibeta(j)
-            end do
-         end do
-         call calc_beta(af)
-         write(*, *)
-         write(*, 1324) ctbeta * 1.e5
-      end if
+      call set_beta(af)
 
       ! Calculate reactivity
       call reactivity(af, sigr, rho)
@@ -287,7 +263,7 @@ module trans
       write(ounit, *)
       write(ounit, *) " Step  Time(s)  React.($)   Rel. Power   Avg. Tm   Max. Tm   Avg. Tf   Max. Tf"
       write(ounit, *) "--------------------------------------------------------------------------------"
-      write(ounit, '(I4, F10.3, F10.4, ES15.4, 4F10.2)') 0, 0. , rho, &
+      write(ounit, '(I4, F10.3, F10.4, ES15.4, 4F10.2)') 0, 0. , rho / ctbeta, &
       ppow * 0.01, tm - 273.15, mtm - 273.15, tf - 273.15, mtf - 273.15
 
       ! Terminal output
@@ -296,7 +272,7 @@ module trans
       write(*, *)
       write(*, *) " Step  Time(s)  React.($)   Rel. Power   CR Bank Pos. (1-end)"
       write(*, *) "--------------------------------------------------------------"
-      write(*, '(I4, F10.3, F10.4, ES15.4, 12F9.2)') 0, 0. , rho, &
+      write(*, '(I4, F10.3, F10.4, ES15.4, 12F9.2)') 0, 0. , rho / ctbeta, &
       ppow * 0.01, (bpos(n), n = 1, nb)
 
       ! Start transient calculation
@@ -345,8 +321,6 @@ module trans
       end do
 
       call print_tail()
-
-      1324 format(2x, 'Core-averaged delayed neutron fraction :', f7.2, ' pcm')
 
    end subroutine rod_eject_th
 
@@ -544,7 +518,7 @@ module trans
          call outer(0)
          if (abs(ke - 1._dp) < 1.e-5_dp) exit
       end do
-      if (i == 10) stop "K-EFF STILL NOT EQUAL TO ONE. KOMODO IS STOPPING"
+      if (i > 10) stop "K-EFF STILL NOT EQUAL TO ONE. KOMODO IS STOPPING"
 
 
    end subroutine kne1
@@ -756,6 +730,48 @@ module trans
       rho = (src - lea - rem) / fde
 
    end subroutine reactivity
+
+   !****************************************************************************!
+
+   subroutine set_beta(af)
+
+      !
+      ! Purpose:
+      !    To set total delayed neutron fraction for each material (tbeta) and for the core (ctbeta).
+      !    The fractions are from %EJCT card, or from the library files if %XTAB is used.
+      !
+
+      use sdata, only: nmat, nf, ibeta, m, tbeta, ctbeta
+      use io, only: bxtab
+
+      implicit none
+
+      real(dp), dimension(:, :), intent(in) :: af    ! adjoint flux
+
+      integer :: n, j
+
+      tbeta = 0._dp
+      do n = 1, nmat
+         do j = 1, nf
+            if (bxtab == 1) then
+               tbeta(n) = tbeta(n) + m(n)%ibeta(j)
+            else
+               tbeta(n) = tbeta(n) + ibeta(j)
+            end if
+         end do
+      end do
+
+      if (bxtab == 1) then
+         call calc_beta(af)
+         write(*, *)
+         write(*, 1324) ctbeta * 1.e5
+      else
+         ctbeta = tbeta(1)
+      end if
+
+      1324 format(2x, 'Core-averaged delayed neutron fraction :', f7.2, ' pcm')
+
+   end subroutine set_beta
 
    !****************************************************************************!
 
